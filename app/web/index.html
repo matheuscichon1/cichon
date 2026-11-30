@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Revisor Automático de Notas Fiscais</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <div class="brand">
+        <span class="brand-badge">NF</span>
+        <div>
+          <h1>Revisor Automático de Notas Fiscais</h1>
+          <p>Validação estrutural, schema XSD, códigos fiscais e cálculos de NF-e, NFC-e e NFS-e</p>
+        </div>
+      </div>
+      <a class="docs-link" href="/docs" target="_blank" rel="noopener">API Swagger</a>
+    </div>
+  </header>
+
+  <main class="container main-content">
+    <section class="card upload-card">
+      <div id="drop-zone" class="drop-zone" tabindex="0" role="button" aria-label="Selecionar ou arrastar arquivos XML">
+        <input id="xml-input" type="file" accept=".xml,text/xml,application/xml" multiple hidden />
+        <div class="drop-icon">XML</div>
+        <h2>Arraste seus arquivos XML aqui</h2>
+        <p>ou clique para selecionar um ou mais arquivos de <strong>NF-e</strong>, <strong>NFC-e</strong> ou <strong>NFS-e</strong></p>
+        <div id="selected-files" class="selected-files"></div>
+      </div>
+
+      <div class="upload-options">
+        <label class="xsd-picker">
+          <span>Schema XSD (opcional):</span>
+          <input id="xsd-input" type="file" accept=".xsd" />
+        </label>
+
+        <div class="actions-row">
+          <button id="review-btn" class="btn btn-primary" type="button" disabled>Revisar XMLs</button>
+          <button id="clear-btn" class="btn btn-ghost" type="button">Limpar</button>
+        </div>
+      </div>
+
+      <div class="samples-bar">
+        <span>Testar com exemplos:</span>
+        <button class="btn btn-sample" type="button" data-sample="nfe_valida">NF-e válida</button>
+        <button class="btn btn-sample" type="button" data-sample="nfe_erros">NF-e com erros</button>
+        <button class="btn btn-sample" type="button" data-sample="nfse_erros">NFS-e com divergências</button>
+        <button class="btn btn-sample" type="button" data-sample="todos">Lote completo (3 XMLs)</button>
+      </div>
+    </section>
+
+    <section id="error-banner" class="error-banner hidden" role="alert"></section>
+
+    <section id="results-section" class="results-section hidden">
+      <div class="kpi-grid">
+        <div class="kpi-card">
+          <span class="kpi-label">Arquivos analisados</span>
+          <strong id="kpi-total" class="kpi-value">0</strong>
+        </div>
+        <div class="kpi-card kpi-ok">
+          <span class="kpi-label">Aprovadas</span>
+          <strong id="kpi-approved" class="kpi-value">0</strong>
+        </div>
+        <div class="kpi-card kpi-warn">
+          <span class="kpi-label">Com alertas</span>
+          <strong id="kpi-warning" class="kpi-value">0</strong>
+        </div>
+        <div class="kpi-card kpi-err">
+          <span class="kpi-label">Reprovadas</span>
+          <strong id="kpi-rejected" class="kpi-value">0</strong>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">Total de ocorrências</span>
+          <strong id="kpi-issues" class="kpi-value">0</strong>
+        </div>
+      </div>
+
+      <div class="toolbar">
+        <div class="filter-group" role="group" aria-label="Filtrar por severidade">
+          <button class="filter-btn active" type="button" data-filter="todos">Todas</button>
+          <button class="filter-btn" type="button" data-filter="critico">Críticos</button>
+          <button class="filter-btn" type="button" data-filter="alerta">Alertas</button>
+          <button class="filter-btn" type="button" data-filter="info">Informativos</button>
+        </div>
+
+        <div class="export-group">
+          <button id="export-json-btn" class="btn btn-secondary" type="button">Exportar JSON</button>
+          <button id="export-csv-btn" class="btn btn-secondary" type="button">Exportar CSV</button>
+        </div>
+      </div>
+
+      <div id="reports-container" class="reports-container"></div>
+    </section>
+  </main>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
