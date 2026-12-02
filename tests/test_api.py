@@ -1,5 +1,8 @@
 """Testes dos endpoints FastAPI e entrega da interface Web."""
 
+import uuid
+
+import pytest
 from fastapi.testclient import TestClient
 
 from app.main import app
@@ -8,18 +11,52 @@ from app.samples import NFE_WITH_ERRORS_XML, VALID_NFE_XML
 client = TestClient(app)
 
 
-def test_health_and_index():
+@pytest.fixture()
+def auth_client():
+    """Cliente autenticado: cadastra e loga um usuário novo a cada teste."""
+    email = f"user-{uuid.uuid4().hex}@example.com"
+    authed = TestClient(app)
+    register = authed.post(
+        "/api/auth/register",
+        json={"name": "Usuário Teste", "email": email, "password": "senha1234"},
+    )
+    assert register.status_code == 201
+
+    login = authed.post("/api/auth/login", json={"email": email, "password": "senha1234"})
+    assert login.status_code == 200
+    return authed
+
+
+def test_health_and_login_redirect():
     health = client.get("/health")
     assert health.status_code == 200
     assert health.json() == {"status": "ok"}
 
-    index = client.get("/")
+    index = client.get("/", follow_redirects=False)
+    assert index.status_code == 307
+    assert index.headers["location"] == "/login"
+
+    login_page = client.get("/login")
+    assert login_page.status_code == 200
+    assert "Entrar" in login_page.text
+
+
+def test_index_requires_login(auth_client):
+    index = auth_client.get("/", follow_redirects=False)
     assert index.status_code == 200
     assert "Revisor Automático de Notas Fiscais" in index.text
 
 
-def test_review_batch_endpoint():
+def test_review_batch_requires_login():
     response = client.post(
+        "/api/review",
+        files=[("files", ("valida.xml", VALID_NFE_XML.encode("utf-8"), "application/xml"))],
+    )
+    assert response.status_code == 401
+
+
+def test_review_batch_endpoint(auth_client):
+    response = auth_client.post(
         "/api/review",
         files=[
             ("files", ("valida.xml", VALID_NFE_XML.encode("utf-8"), "application/xml")),
@@ -34,11 +71,11 @@ def test_review_batch_endpoint():
     assert data["total_issues"] > 0
 
 
-def test_sample_endpoints():
-    resp = client.post("/api/review/sample/todos")
+def test_sample_endpoints(auth_client):
+    resp = auth_client.post("/api/review/sample/todos")
     assert resp.status_code == 200
     data = resp.json()
     assert data["total_files"] == 3
 
-    missing = client.post("/api/review/sample/inexistente")
+    missing = auth_client.post("/api/review/sample/inexistente")
     assert missing.status_code == 404

@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Entrar · Revisor Automático de Notas Fiscais</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="auth-page">
+    <div class="auth-card">
+      <div class="auth-brand">
+        <span class="brand-badge">NF</span>
+        <div>
+          <h1>Revisor de Notas Fiscais</h1>
+          <p>Validação automática de NF-e, NFC-e e NFS-e</p>
+        </div>
+      </div>
+
+      <h2>Entrar</h2>
+      <p class="auth-subtitle">Acesse sua conta para revisar notas fiscais.</p>
+
+      <div id="auth-message" class="auth-message"></div>
+
+      <form id="login-form" novalidate>
+        <div class="form-field">
+          <label for="email">Email</label>
+          <input id="email" name="email" type="email" autocomplete="email" required />
+        </div>
+        <div class="form-field">
+          <label for="password">Senha</label>
+          <input id="password" name="password" type="password" autocomplete="current-password" required />
+        </div>
+        <button id="submit-btn" class="btn btn-primary auth-submit" type="submit">Entrar</button>
+      </form>
+
+      <div class="auth-links">
+        <a href="/forgot-password">Esqueci minha senha</a>
+      </div>
+
+      <p class="auth-footer-link">Ainda não tem conta? <a href="/register">Cadastre-se</a></p>
+    </div>
+  </div>
+
+  <script src="/static/auth.js"></script>
+  <script>
+    setupAuthForm({
+      formId: 'login-form',
+      submitBtnId: 'submit-btn',
+      endpoint: '/api/auth/login',
+      buildPayload: (data) => ({ email: data.email, password: data.password }),
+      onSuccess: () => { window.location.href = '/'; },
+      submitLabel: 'Entrar',
+      loadingLabel: 'Entrando...',
+    });
+  </script>
+</body>
+</html>

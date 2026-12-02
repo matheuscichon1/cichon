@@ -1,3 +1,33 @@
+function redirectToLoginIfUnauthorized(response) {
+  if (response.status === 401) {
+    window.location.href = "/login";
+    return true;
+  }
+  return false;
+}
+
+async function loadCurrentUser() {
+  try {
+    const response = await fetch("/api/auth/me");
+    if (!response.ok) {
+      if (redirectToLoginIfUnauthorized(response)) return;
+      return;
+    }
+    const user = await response.json();
+    const userNameEl = document.getElementById("user-name");
+    if (userNameEl) userNameEl.textContent = user.name;
+  } catch (err) {
+    // Falha silenciosa: a barra superior simplesmente não exibirá o nome.
+  }
+}
+
+document.getElementById("logout-btn")?.addEventListener("click", async () => {
+  await fetch("/api/auth/logout", { method: "POST" });
+  window.location.href = "/login";
+});
+
+loadCurrentUser();
+
 const dropZone = document.getElementById("drop-zone");
 const xmlInput = document.getElementById("xml-input");
 const xsdInput = document.getElementById("xsd-input");
@@ -120,6 +150,7 @@ async function submitReview() {
     });
 
     if (!response.ok) {
+      if (redirectToLoginIfUnauthorized(response)) return;
       const payload = await response.json().catch(() => ({}));
       throw new Error(payload.detail || `Erro HTTP ${response.status}`);
     }
@@ -141,6 +172,7 @@ async function runSample(sampleId) {
       method: "POST",
     });
     if (!response.ok) {
+      if (redirectToLoginIfUnauthorized(response)) return;
       const payload = await response.json().catch(() => ({}));
       throw new Error(payload.detail || `Erro HTTP ${response.status}`);
     }
