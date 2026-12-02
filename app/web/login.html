@@ -3,56 +3,461 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Entrar · Revisor Automático de Notas Fiscais</title>
-  <link rel="stylesheet" href="/static/styles.css" />
+  <title>Acesso — KMM Sys</title>
+  <style>
+    :root {
+      --bg: #090d16;
+      --surface: #111827;
+      --surface-elevated: #161f32;
+      --border: rgba(148, 163, 184, 0.16);
+      --border-focus: #3b82f6;
+      --text: #f8fafc;
+      --text-muted: #94a3b8;
+      --accent: #2563eb;
+      --accent-hover: #1d4ed8;
+      --danger: #ef4444;
+      --success: #10b981;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+      background: radial-gradient(circle at 20% 20%, rgba(37, 99, 235, 0.12), transparent 45%),
+                  radial-gradient(circle at 80% 80%, rgba(16, 185, 129, 0.08), transparent 45%),
+                  var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .auth-shell {
+      width: 100%;
+      max-width: 920px;
+      display: grid;
+      grid-template-columns: 1.05fr 1fr;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      overflow: hidden;
+      box-shadow: 0 25px 60px -15px rgba(0, 0, 0, 0.65);
+    }
+
+    @media (max-width: 780px) {
+      .auth-shell {
+        grid-template-columns: 1fr;
+        max-width: 440px;
+      }
+      .auth-brand {
+        display: none;
+      }
+    }
+
+    .auth-brand {
+      padding: 48px 42px;
+      background: linear-gradient(155deg, #0f172a 0%, #090d16 100%);
+      border-right: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+
+    .brand-mark {
+      display: inline-flex;
+      align-items: center;
+      gap: 12px;
+      font-weight: 700;
+      font-size: 1.05rem;
+      letter-spacing: -0.02em;
+    }
+
+    .brand-mark-box {
+      width: 36px;
+      height: 36px;
+      border-radius: 10px;
+      background: linear-gradient(135deg, #3b82f6, #1d4ed8);
+      display: grid;
+      place-items: center;
+      font-size: 0.85rem;
+      font-weight: 800;
+      color: #fff;
+      box-shadow: 0 8px 20px rgba(37, 99, 235, 0.35);
+    }
+
+    .brand-copy h1 {
+      font-size: 1.85rem;
+      line-height: 1.2;
+      letter-spacing: -0.03em;
+      font-weight: 700;
+      margin-bottom: 14px;
+    }
+
+    .brand-copy p {
+      color: var(--text-muted);
+      font-size: 0.94rem;
+      line-height: 1.6;
+    }
+
+    .brand-pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 24px;
+    }
+
+    .pill {
+      font-size: 0.76rem;
+      color: #cbd5e1;
+      background: rgba(148, 163, 184, 0.08);
+      border: 1px solid var(--border);
+      padding: 6px 11px;
+      border-radius: 999px;
+    }
+
+    .brand-footer {
+      font-size: 0.78rem;
+      color: #64748b;
+    }
+
+    .auth-panel {
+      padding: 48px 42px;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+    }
+
+    .panel-head {
+      margin-bottom: 28px;
+    }
+
+    .panel-head h2 {
+      font-size: 1.45rem;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      margin-bottom: 6px;
+    }
+
+    .panel-head p {
+      color: var(--text-muted);
+      font-size: 0.88rem;
+    }
+
+    .field {
+      margin-bottom: 18px;
+    }
+
+    .field-label-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 7px;
+    }
+
+    .field label {
+      display: block;
+      font-size: 0.82rem;
+      font-weight: 500;
+      color: #cbd5e1;
+    }
+
+    .field input {
+      width: 100%;
+      padding: 11px 14px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--surface-elevated);
+      color: var(--text);
+      font-size: 0.94rem;
+      outline: none;
+      transition: border-color 0.15s ease, box-shadow 0.15s ease;
+    }
+
+    .field input:focus {
+      border-color: var(--border-focus);
+      box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.18);
+    }
+
+    .link-subtle {
+      color: #60a5fa;
+      font-size: 0.8rem;
+      text-decoration: none;
+      font-weight: 500;
+    }
+
+    .link-subtle:hover {
+      text-decoration: underline;
+    }
+
+    .btn-submit {
+      width: 100%;
+      padding: 12px 16px;
+      border: none;
+      border-radius: 10px;
+      background: var(--accent);
+      color: #fff;
+      font-size: 0.95rem;
+      font-weight: 600;
+      cursor: pointer;
+      margin-top: 6px;
+      transition: background 0.15s ease, transform 0.1s ease;
+    }
+
+    .btn-submit:hover {
+      background: var(--accent-hover);
+    }
+
+    .btn-submit:active {
+      transform: scale(0.99);
+    }
+
+    .btn-submit:disabled {
+      opacity: 0.6;
+      cursor: not-allowed;
+    }
+
+    .alert {
+      padding: 10px 13px;
+      border-radius: 10px;
+      font-size: 0.84rem;
+      margin-bottom: 18px;
+      display: none;
+    }
+
+    .alert.error {
+      display: block;
+      background: rgba(239, 68, 68, 0.12);
+      border: 1px solid rgba(239, 68, 68, 0.35);
+      color: #fca5a5;
+    }
+
+    .alert.success {
+      display: block;
+      background: rgba(16, 185, 129, 0.12);
+      border: 1px solid rgba(16, 185, 129, 0.35);
+      color: #6ee7b7;
+    }
+
+    .switch-mode {
+      margin-top: 24px;
+      text-align: center;
+      font-size: 0.86rem;
+      color: var(--text-muted);
+    }
+
+    .switch-mode a {
+      color: #60a5fa;
+      font-weight: 600;
+      text-decoration: none;
+      cursor: pointer;
+    }
+
+    .switch-mode a:hover {
+      text-decoration: underline;
+    }
+
+    .hidden {
+      display: none;
+    }
+  </style>
 </head>
 <body>
-  <div class="auth-page">
-    <div class="auth-card">
-      <div class="auth-brand">
-        <span class="brand-badge">NF</span>
-        <div>
-          <h1>Revisor de Notas Fiscais</h1>
-          <p>Validação automática de NF-e, NFC-e e NFS-e</p>
+  <div class="auth-shell">
+    <aside class="auth-brand">
+      <div class="brand-mark">
+        <span class="brand-mark-box">KMM</span>
+        <span>KMM Sys</span>
+      </div>
+
+      <div class="brand-copy">
+        <h1>Inteligência e precisão em documentos fiscais.</h1>
+        <p>
+          Validação estrutural de NF-e, NFC-e e NFS-e, acompanhamento da Reforma Tributária (IBS/CBS),
+          consultas de CFOP e NCM e assistente de rejeições SEFAZ em um só lugar.
+        </p>
+        <div class="brand-pills">
+          <span class="pill">NF-e / NFC-e / NFS-e</span>
+          <span class="pill">Reforma IBS &amp; CBS</span>
+          <span class="pill">CFOP &amp; NCM</span>
+          <span class="pill">IA Fiscal</span>
         </div>
       </div>
 
-      <h2>Entrar</h2>
-      <p class="auth-subtitle">Acesse sua conta para revisar notas fiscais.</p>
+      <div class="brand-footer">
+        &copy; 2026 KMM Sys • Ambiente seguro
+      </div>
+    </aside>
 
-      <div id="auth-message" class="auth-message"></div>
+    <section class="auth-panel">
+      <div class="panel-head">
+        <h2 id="auth-title">Entrar na plataforma</h2>
+        <p id="auth-subtitle">Acesse sua conta para revisar notas e acompanhar indicadores.</p>
+      </div>
 
-      <form id="login-form" novalidate>
-        <div class="form-field">
-          <label for="email">Email</label>
-          <input id="email" name="email" type="email" autocomplete="email" required />
+      <div id="auth-alert" class="alert" role="alert"></div>
+
+      <!-- Formulário de Login -->
+      <form id="login-form">
+        <div class="field">
+          <label for="login-email">E-mail</label>
+          <input id="login-email" type="email" autocomplete="email" placeholder="voce@empresa.com.br" required />
         </div>
-        <div class="form-field">
-          <label for="password">Senha</label>
-          <input id="password" name="password" type="password" autocomplete="current-password" required />
+
+        <div class="field">
+          <div class="field-label-row">
+            <label for="login-password">Senha</label>
+            <a class="link-subtle" href="/forgot-password">Esqueci minha senha</a>
+          </div>
+          <input id="login-password" type="password" autocomplete="current-password" placeholder="••••••••" required />
         </div>
-        <button id="submit-btn" class="btn btn-primary auth-submit" type="submit">Entrar</button>
+
+        <button id="login-submit" class="btn-submit" type="submit">Entrar</button>
+
+        <p class="switch-mode">
+          Ainda não tem uma conta?
+          <a id="to-register-link" href="#register">Criar conta gratuitamente</a>
+        </p>
       </form>
 
-      <div class="auth-links">
-        <a href="/forgot-password">Esqueci minha senha</a>
-      </div>
+      <!-- Formulário de Cadastro -->
+      <form id="register-form" class="hidden">
+        <div class="field">
+          <label for="reg-name">Nome completo</label>
+          <input id="reg-name" type="text" autocomplete="name" placeholder="Seu nome" required />
+        </div>
 
-      <p class="auth-footer-link">Ainda não tem conta? <a href="/register">Cadastre-se</a></p>
-    </div>
+        <div class="field">
+          <label for="reg-email">E-mail</label>
+          <input id="reg-email" type="email" autocomplete="email" placeholder="voce@empresa.com.br" required />
+        </div>
+
+        <div class="field">
+          <label for="reg-password">Senha</label>
+          <input id="reg-password" type="password" autocomplete="new-password" placeholder="Mínimo 6 caracteres" minlength="6" required />
+        </div>
+
+        <button id="register-submit" class="btn-submit" type="submit">Criar conta</button>
+
+        <p class="switch-mode">
+          Já possui cadastro?
+          <a id="to-login-link" href="#login">Fazer login</a>
+        </p>
+      </form>
+    </section>
   </div>
 
-  <script src="/static/auth.js"></script>
   <script>
-    setupAuthForm({
-      formId: 'login-form',
-      submitBtnId: 'submit-btn',
-      endpoint: '/api/auth/login',
-      buildPayload: (data) => ({ email: data.email, password: data.password }),
-      onSuccess: () => { window.location.href = '/'; },
-      submitLabel: 'Entrar',
-      loadingLabel: 'Entrando...',
-    });
+    (function () {
+      const loginForm = document.getElementById("login-form");
+      const registerForm = document.getElementById("register-form");
+      const titleEl = document.getElementById("auth-title");
+      const subtitleEl = document.getElementById("auth-subtitle");
+      const alertEl = document.getElementById("auth-alert");
+
+      function showAlert(type, msg) {
+        alertEl.className = "alert " + type;
+        alertEl.textContent = msg;
+      }
+
+      function clearAlert() {
+        alertEl.className = "alert";
+        alertEl.textContent = "";
+      }
+
+      function setMode(mode) {
+        clearAlert();
+        if (mode === "register") {
+          loginForm.classList.add("hidden");
+          registerForm.classList.remove("hidden");
+          titleEl.textContent = "Criar sua conta";
+          subtitleEl.textContent = "Cadastre-se em segundos para começar a revisar seus XMLs.";
+        } else {
+          registerForm.classList.add("hidden");
+          loginForm.classList.remove("hidden");
+          titleEl.textContent = "Entrar na plataforma";
+          subtitleEl.textContent = "Acesse sua conta para revisar notas e acompanhar indicadores.";
+        }
+      }
+
+      if (window.location.pathname === "/register" || window.location.hash === "#register") {
+        setMode("register");
+      }
+
+      document.getElementById("to-register-link").addEventListener("click", (e) => {
+        e.preventDefault();
+        setMode("register");
+      });
+
+      document.getElementById("to-login-link").addEventListener("click", (e) => {
+        e.preventDefault();
+        setMode("login");
+      });
+
+      loginForm.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        clearAlert();
+        const btn = document.getElementById("login-submit");
+        btn.disabled = true;
+        try {
+          const resp = await fetch("/api/auth/login", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              email: document.getElementById("login-email").value.trim(),
+              password: document.getElementById("login-password").value,
+            }),
+          });
+          const data = await resp.json().catch(() => ({}));
+          if (!resp.ok) {
+            showAlert("error", data.detail || "E-mail ou senha inválidos.");
+            return;
+          }
+          window.location.href = "/";
+        } catch {
+          showAlert("error", "Erro de conexão ao tentar entrar.");
+        } finally {
+          btn.disabled = false;
+        }
+      });
+
+      registerForm.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        clearAlert();
+        const btn = document.getElementById("register-submit");
+        btn.disabled = true;
+        try {
+          const email = document.getElementById("reg-email").value.trim();
+          const resp = await fetch("/api/auth/register", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              name: document.getElementById("reg-name").value.trim(),
+              email,
+              password: document.getElementById("reg-password").value,
+            }),
+          });
+          const data = await resp.json().catch(() => ({}));
+          if (!resp.ok) {
+            showAlert("error", data.detail || "Não foi possível concluir o cadastro.");
+            return;
+          }
+          setMode("login");
+          document.getElementById("login-email").value = email;
+          showAlert("success", "Conta criada com sucesso! Faça login para continuar.");
+        } catch {
+          showAlert("error", "Erro de conexão ao criar conta.");
+        } finally {
+          btn.disabled = false;
+        }
+      });
+    })();
   </script>
 </body>
 </html>

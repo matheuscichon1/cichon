@@ -18,7 +18,7 @@ def auth_client():
     authed = TestClient(app)
     register = authed.post(
         "/api/auth/register",
-        json={"name": "Usuário Teste", "email": email, "password": "senha1234"},
+        json={"name": "Usuário Teste", "email": email, "whatsapp": "11999999999", "password": "senha1234"},
     )
     assert register.status_code == 201
 
@@ -38,7 +38,7 @@ def test_health_and_login_redirect():
 
     login_page = client.get("/login")
     assert login_page.status_code == 200
-    assert "Entrar" in login_page.text
+    assert '<div id="root"></div>' in login_page.text or "Entrar" in login_page.text
 
 
 def test_index_requires_login(auth_client):

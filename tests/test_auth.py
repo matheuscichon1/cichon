@@ -18,14 +18,14 @@ def test_register_login_and_me():
 
     register = client.post(
         "/api/auth/register",
-        json={"name": "Maria Silva", "email": email, "password": "senha1234"},
+        json={"name": "Maria Silva", "email": email, "whatsapp": "11999999999", "password": "senha1234"},
     )
     assert register.status_code == 201
     assert register.json()["email"] == email
 
     duplicate = client.post(
         "/api/auth/register",
-        json={"name": "Outra Maria", "email": email, "password": "outrasenha"},
+        json={"name": "Outra Maria", "email": email, "whatsapp": "11999999999", "password": "outrasenha"},
     )
     assert duplicate.status_code == 409
 
@@ -52,7 +52,7 @@ def test_forgot_and_reset_password_flow():
 
     client.post(
         "/api/auth/register",
-        json={"name": "João Souza", "email": email, "password": "senhaantiga"},
+        json={"name": "João Souza", "email": email, "whatsapp": "11999999999", "password": "senhaantiga"},
     )
 
     forgot = client.post("/api/auth/forgot-password", json={"email": email})

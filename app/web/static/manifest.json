@@ -1,0 +1,17 @@
+{
+  "name": "Revisor Automático de Notas Fiscais",
+  "short_name": "Revisor NF",
+  "description": "Validação de NF-e, NFC-e, NFS-e, Reforma Tributária (IBS/CBS) e Comparador XML/JSON",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0f172a",
+  "theme_color": "#3b82f6",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 192 192'><rect width='192' height='192' rx='36' fill='%233b82f6'/><text x='96' y='122' font-size='88' font-family='sans-serif' font-weight='bold' text-anchor='middle' fill='white'>NF</text></svg>",
+      "sizes": "192x192",
+      "type": "image/svg+xml"
+    }
+  ]
+}

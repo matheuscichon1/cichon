@@ -1,123 +1,125 @@
 """Aplicação FastAPI e servidor da interface Web do revisor de notas fiscais."""
 
+import asyncio
+from contextlib import asynccontextmanager
+from datetime import datetime, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
-from fastapi import FastAPI, File, HTTPException, Request, UploadFile
+from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.auth import db as auth_db
 from app.auth.routes import router as auth_router
-from app.auth.session import get_user_id_from_request
-from app.models import BatchReviewReport
-from app.samples import SAMPLES
-from app.validators import review_batch
+from app.dependencies import get_optional_user_id
+from app.routers.ai import router as ai_router
+from app.routers.dashboard import router as dashboard_router
+from app.routers.fiscal_tables import router as fiscal_tables_router
+from app.routers.review import router as review_router
+from app.scrapers.faq_scraper import run_faq_scraper
+from app.scrapers.sefaz_scraper import run_sefaz_scraper
+from app.storage import init_app_db
 
 BASE_DIR = Path(__file__).resolve().parent
+PROJECT_ROOT = BASE_DIR.parent
+FRONTEND_DIST = PROJECT_ROOT / "frontend" / "dist"
+FRONTEND_ASSETS = FRONTEND_DIST / "assets"
 WEB_DIR = BASE_DIR / "web"
 STATIC_DIR = WEB_DIR / "static"
 
-MAX_FILE_BYTES = 10 * 1024 * 1024  # 10 MB por arquivo
+BRT_TZ = ZoneInfo("America/Sao_Paulo")
+
+
+async def _daily_legislation_scheduler() -> None:
+    """Executa diariamente às 08:00 (horário de Brasília) a varredura de legislações e NTs."""
+    while True:
+        now = datetime.now(BRT_TZ)
+        next_run = now.replace(hour=8, minute=0, second=0, microsecond=0)
+        if next_run <= now:
+            next_run += timedelta(days=1)
+        wait_seconds = (next_run - now).total_seconds()
+        await asyncio.sleep(wait_seconds)
+        try:
+            await asyncio.to_thread(run_sefaz_scraper, True)
+            await asyncio.to_thread(run_faq_scraper)
+        except Exception:
+            pass
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    task = asyncio.create_task(_daily_legislation_scheduler())
+    try:
+        yield
+    finally:
+        task.cancel()
+
 
 app = FastAPI(
     title="Revisor Automático de Notas Fiscais",
     description="API e interface Web para revisão estrutural, fiscal e matemática de XMLs de NF-e, NFC-e e NFS-e.",
-    version="0.1.0",
+    version="0.2.0",
+    lifespan=lifespan,
 )
 
 auth_db.init_db()
+init_app_db()
+run_sefaz_scraper(include_live=False)
+run_faq_scraper()
 
-app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+if FRONTEND_ASSETS.exists():
+    app.mount("/assets", StaticFiles(directory=FRONTEND_ASSETS), name="assets")
+elif STATIC_DIR.exists():
+    app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
 app.include_router(auth_router)
+app.include_router(review_router)
+app.include_router(dashboard_router)
+app.include_router(ai_router)
+app.include_router(fiscal_tables_router)
 
 
-def _require_login(request: Request) -> int | None:
-    return get_user_id_from_request(request)
+def _spa_or_legacy(legacy_file: str) -> FileResponse:
+    dist_index = FRONTEND_DIST / "index.html"
+    if dist_index.exists():
+        return FileResponse(dist_index)
+    return FileResponse(WEB_DIR / legacy_file)
 
 
 @app.get("/", include_in_schema=False)
 def serve_index(request: Request):
     """Entrega a página principal, redirecionando para o login se necessário."""
-    if _require_login(request) is None:
+    if get_optional_user_id(request) is None:
         return RedirectResponse(url="/login")
-    return FileResponse(WEB_DIR / "index.html")
+    return _spa_or_legacy("index.html")
 
 
 @app.get("/login", include_in_schema=False)
 def serve_login(request: Request):
-    if _require_login(request) is not None:
+    if get_optional_user_id(request) is not None:
         return RedirectResponse(url="/")
-    return FileResponse(WEB_DIR / "login.html")
+    return _spa_or_legacy("login.html")
 
 
 @app.get("/register", include_in_schema=False)
 def serve_register(request: Request):
-    if _require_login(request) is not None:
+    if get_optional_user_id(request) is not None:
         return RedirectResponse(url="/")
-    return FileResponse(WEB_DIR / "register.html")
+    return _spa_or_legacy("login.html")
 
 
 @app.get("/forgot-password", include_in_schema=False)
 def serve_forgot_password() -> FileResponse:
-    return FileResponse(WEB_DIR / "forgot-password.html")
+    return _spa_or_legacy("forgot-password.html")
 
 
 @app.get("/reset-password", include_in_schema=False)
 def serve_reset_password() -> FileResponse:
-    return FileResponse(WEB_DIR / "reset-password.html")
+    return _spa_or_legacy("reset-password.html")
 
 
 @app.get("/health")
 def healthcheck() -> dict[str, str]:
     """Verifica a disponibilidade do serviço."""
     return {"status": "ok"}
-
-
-@app.post("/api/review", response_model=BatchReviewReport)
-async def review_uploaded_xmls(
-    request: Request,
-    files: list[UploadFile] = File(..., description="Um ou mais arquivos XML de NF-e, NFC-e ou NFS-e"),
-    xsd: UploadFile | None = File(default=None, description="Arquivo XSD opcional para validação de schema"),
-) -> BatchReviewReport:
-    """Recebe XMLs via upload multipart e retorna o relatório consolidado de revisão."""
-    if _require_login(request) is None:
-        raise HTTPException(status_code=401, detail="Faça login para revisar notas fiscais.")
-    if not files:
-        raise HTTPException(status_code=400, detail="Envie ao menos um arquivo XML.")
-
-    xsd_bytes: bytes | None = None
-    if xsd is not None and xsd.filename:
-        xsd_bytes = await xsd.read()
-        if len(xsd_bytes) > MAX_FILE_BYTES:
-            raise HTTPException(status_code=413, detail="Arquivo XSD excede o limite de 10 MB.")
-        if not xsd_bytes.strip():
-            xsd_bytes = None
-
-    loaded_files: list[tuple[str, bytes]] = []
-    for upload in files:
-        content = await upload.read()
-        if len(content) > MAX_FILE_BYTES:
-            raise HTTPException(
-                status_code=413,
-                detail=f"O arquivo '{upload.filename or 'sem_nome'}' excede o limite de 10 MB.",
-            )
-        loaded_files.append((upload.filename or "nota.xml", content))
-
-    return review_batch(loaded_files, xsd_bytes=xsd_bytes)
-
-
-@app.post("/api/review/sample/{sample_id}", response_model=BatchReviewReport)
-def review_sample(sample_id: str, request: Request) -> BatchReviewReport:
-    """Executa a revisão usando um dos XMLs de exemplo embutidos."""
-    if _require_login(request) is None:
-        raise HTTPException(status_code=401, detail="Faça login para revisar notas fiscais.")
-    if sample_id == "todos":
-        batch = [(name, xml.encode("utf-8")) for name, xml in SAMPLES.values()]
-        return review_batch(batch)
-
-    sample = SAMPLES.get(sample_id)
-    if sample is None:
-        raise HTTPException(status_code=404, detail="Exemplo não encontrado.")
-
-    filename, xml = sample
-    return review_batch([(filename, xml.encode("utf-8"))])

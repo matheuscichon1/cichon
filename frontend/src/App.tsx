@@ -1,0 +1,126 @@
+import { useEffect, useState } from 'react';
+import {
+  Bot,
+  LayoutDashboard,
+  LogOut,
+  Table2,
+  UploadCloud,
+} from 'lucide-react';
+import { AiTab } from './components/AiTab';
+import { AuthView } from './components/AuthView';
+import { DashboardTab } from './components/DashboardTab';
+import { ReviewerTab } from './components/ReviewerTab';
+import { TablesTab } from './components/TablesTab';
+import { api } from './services/api';
+import type { User } from './types/api';
+
+type ActiveTab = 'dashboard' | 'reviewer' | 'ai' | 'tables';
+
+export function App() {
+  const [user, setUser] = useState<User | null>(null);
+  const [checkingAuth, setCheckingAuth] = useState(true);
+  const [activeTab, setActiveTab] = useState<ActiveTab>('reviewer');
+
+  useEffect(() => {
+    api.auth
+      .me()
+      .then((u) => setUser(u))
+      .catch(() => setUser(null))
+      .finally(() => setCheckingAuth(false));
+  }, []);
+
+  async function handleLogout() {
+    try {
+      await api.auth.logout();
+    } finally {
+      setUser(null);
+    }
+  }
+
+  if (checkingAuth) {
+    return (
+      <div className="loading-screen">
+        <p>Carregando Revisor Fiscal...</p>
+      </div>
+    );
+  }
+
+  if (!user) {
+    return <AuthView onSuccess={(u) => setUser(u)} />;
+  }
+
+  return (
+    <div className="app-shell">
+      <aside className="sidebar">
+        <div className="sidebar-brand">
+          <div className="brand-icon" aria-label="KMM Sys">
+            K
+          </div>
+          <div>
+            <strong>KMM Sys</strong>
+            <span>Revisor Fiscal • NF-e/NFS-e</span>
+          </div>
+        </div>
+
+        <nav className="sidebar-nav">
+          <button
+            type="button"
+            className={activeTab === 'dashboard' ? 'active' : ''}
+            onClick={() => setActiveTab('dashboard')}
+          >
+            <LayoutDashboard size={18} />
+            <span>Dashboard</span>
+          </button>
+          <button
+            type="button"
+            className={activeTab === 'reviewer' ? 'active' : ''}
+            onClick={() => setActiveTab('reviewer')}
+          >
+            <UploadCloud size={18} />
+            <span>Revisor XML</span>
+          </button>
+          <button
+            type="button"
+            className={activeTab === 'ai' ? 'active' : ''}
+            onClick={() => setActiveTab('ai')}
+          >
+            <Bot size={18} />
+            <span>IA Fiscal</span>
+          </button>
+          <button
+            type="button"
+            className={activeTab === 'tables' ? 'active' : ''}
+            onClick={() => setActiveTab('tables')}
+          >
+            <Table2 size={18} />
+            <span>Tabelas Fiscais</span>
+          </button>
+        </nav>
+
+        <div className="sidebar-footer">
+          <div className="user-info">
+            <strong>{user.name}</strong>
+            <span>{user.email}</span>
+          </div>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={() => void handleLogout()}
+            title="Sair"
+          >
+            <LogOut size={15} />
+          </button>
+        </div>
+      </aside>
+
+      <main className="main-content">
+        {activeTab === 'dashboard' && <DashboardTab />}
+        {activeTab === 'reviewer' && <ReviewerTab />}
+        {activeTab === 'ai' && <AiTab />}
+        {activeTab === 'tables' && <TablesTab />}
+      </main>
+    </div>
+  );
+}
+
+export default App;

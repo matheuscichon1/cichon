@@ -44,11 +44,15 @@ def init_db() -> None:
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 name TEXT NOT NULL,
                 email TEXT NOT NULL UNIQUE,
+                whatsapp TEXT NOT NULL DEFAULT '',
                 password_hash TEXT NOT NULL,
                 created_at REAL NOT NULL
             )
             """
         )
+        cols = {row["name"] for row in conn.execute("PRAGMA table_info(users)").fetchall()}
+        if "whatsapp" not in cols:
+            conn.execute("ALTER TABLE users ADD COLUMN whatsapp TEXT NOT NULL DEFAULT ''")
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS password_resets (
@@ -81,13 +85,13 @@ def verify_password(password: str, stored_hash: str) -> bool:
 
 # --- Usuários ---------------------------------------------------------------
 
-def create_user(name: str, email: str, password: str) -> int:
+def create_user(name: str, email: str, password: str, whatsapp: str = "") -> int:
     email_norm = email.strip().lower()
     password_hash = hash_password(password)
     with get_conn() as conn:
         cur = conn.execute(
-            "INSERT INTO users (name, email, password_hash, created_at) VALUES (?, ?, ?, ?)",
-            (name.strip(), email_norm, password_hash, time.time()),
+            "INSERT INTO users (name, email, whatsapp, password_hash, created_at) VALUES (?, ?, ?, ?, ?)",
+            (name.strip(), email_norm, whatsapp.strip(), password_hash, time.time()),
         )
         return cur.lastrowid
 

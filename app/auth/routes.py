@@ -29,9 +29,9 @@ def register(payload: RegisterRequest) -> UserOut:
     if db.email_exists(payload.email):
         raise HTTPException(status_code=409, detail="Este email já está cadastrado.")
 
-    user_id = db.create_user(payload.name, payload.email, payload.password)
+    user_id = db.create_user(payload.name, payload.email, payload.password, payload.whatsapp)
     user = db.get_user_by_id(user_id)
-    return UserOut(id=user["id"], name=user["name"], email=user["email"])
+    return UserOut(id=user["id"], name=user["name"], email=user["email"], whatsapp=user["whatsapp"])
 
 
 @router.post("/login", response_model=UserOut)
@@ -41,7 +41,7 @@ def login(payload: LoginRequest, response: Response) -> UserOut:
         raise HTTPException(status_code=401, detail="Email ou senha inválidos.")
 
     create_session_cookie(response, user["id"])
-    return UserOut(id=user["id"], name=user["name"], email=user["email"])
+    return UserOut(id=user["id"], name=user["name"], email=user["email"], whatsapp=user["whatsapp"])
 
 
 @router.post("/logout", response_model=AuthMessage)
@@ -58,7 +58,7 @@ def me(request: Request) -> UserOut:
     user = db.get_user_by_id(user_id)
     if user is None:
         raise HTTPException(status_code=401, detail="Não autenticado.")
-    return UserOut(id=user["id"], name=user["name"], email=user["email"])
+    return UserOut(id=user["id"], name=user["name"], email=user["email"], whatsapp=user["whatsapp"])
 
 
 @router.post("/forgot-password", response_model=AuthMessage)
