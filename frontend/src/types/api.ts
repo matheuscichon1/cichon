@@ -11,6 +11,9 @@ export interface Issue {
   category: string;
   message: string;
   field?: string | null;
+  location?: string | null;
+  expected?: string | null;
+  actual?: string | null;
   suggestion?: string | null;
 }
 

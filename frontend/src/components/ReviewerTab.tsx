@@ -217,17 +217,19 @@ export function ReviewerTab() {
           </div>
 
           <div className="docs-list">
-            {report.documents.map((doc, idx) => (
+            {(report.documents || (report as unknown as { reports?: typeof report.documents }).reports || []).map((doc, idx) => (
               <div key={`${doc.filename}-${idx}`} className="panel doc-card">
                 <div className="doc-header">
                   <div>
                     <div className="doc-title-row">
-                      <span className="badge badge-info">{doc.doc_type}</span>
+                      <span className="badge badge-info">{doc.doc_type || (doc as unknown as { document_type?: string }).document_type}</span>
                       <h4>{doc.filename}</h4>
                       {renderStatusBadge(doc.status)}
                     </div>
                     <div className="doc-meta muted small">
-                      {doc.emitter && <span>Emitente: {doc.emitter}</span>}
+                      {(doc.emitter || (doc as unknown as { summary?: { emitter_name?: string } }).summary?.emitter_name) && (
+                        <span>Emitente: {doc.emitter || (doc as unknown as { summary?: { emitter_name?: string } }).summary?.emitter_name}</span>
+                      )}
                       {doc.recipient && <span>Destinatário: {doc.recipient}</span>}
                       {doc.total_value != null && (
                         <span>
@@ -253,9 +255,17 @@ export function ReviewerTab() {
                           {renderSeverityIcon(issue.severity)}
                           <strong>{issue.code}</strong>
                           <span className="badge badge-neutral">{issue.category}</span>
-                          {issue.field && <code className="issue-field">{issue.field}</code>}
+                          {(issue.location || issue.field) && (
+                            <code className="issue-field">{issue.location || issue.field}</code>
+                          )}
                         </div>
                         <p>{issue.message}</p>
+                        {(issue.expected || issue.actual) && (
+                          <p className="muted small">
+                            {issue.expected && <span><strong>Esperado:</strong> {issue.expected} </span>}
+                            {issue.actual && <span><strong>Encontrado:</strong> {issue.actual}</span>}
+                          </p>
+                        )}
                         {issue.suggestion && (
                           <p className="issue-suggestion">
                             <strong>Sugestão:</strong> {issue.suggestion}

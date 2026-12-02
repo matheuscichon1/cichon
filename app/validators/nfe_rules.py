@@ -54,6 +54,9 @@ def _validate_identification_and_key(invoice: ParsedInvoice) -> list[ValidationI
                 category="identificacao",
                 message="Nota emitida em ambiente de homologação (tpAmb = 2), sem validade jurídica.",
                 location="infNFe/ide/tpAmb",
+                expected="1 (Produção) para documentos com validade fiscal",
+                actual="2 (Homologação)",
+                suggestion="Altere <tpAmb> para 1 antes de transmitir em ambiente de produção.",
             )
         )
 
