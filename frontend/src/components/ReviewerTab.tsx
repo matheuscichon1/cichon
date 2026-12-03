@@ -3,7 +3,9 @@ import {
   AlertTriangle,
   Calculator,
   CheckCircle2,
+  Download,
   FileCode2,
+  Printer,
   Info,
   Play,
   UploadCloud,
@@ -207,6 +209,50 @@ export function ReviewerTab() {
 
       {report && (
         <div className="report-section">
+          <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end', marginBottom: '12px' }}>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={async () => {
+                const res = await fetch('/api/review/export-csv', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify(report),
+                });
+                if (!res.ok) return;
+                const blob = await res.blob();
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = 'relatorio_revisao_fiscal.csv';
+                a.click();
+                URL.revokeObjectURL(url);
+              }}
+            >
+              <Download size={15} /> Exportar CSV
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={async () => {
+                const res = await fetch('/api/review/export-print', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify(report),
+                });
+                if (!res.ok) return;
+                const html = await res.text();
+                const win = window.open('', '_blank');
+                if (win) {
+                  win.document.write(html);
+                  win.document.close();
+                  win.print();
+                }
+              }}
+            >
+              <Printer size={15} /> Espelho PDF
+            </button>
+          </div>
           <div className="kpi-grid">
             <div className="kpi-card">
               <div className="kpi-icon neutral">
