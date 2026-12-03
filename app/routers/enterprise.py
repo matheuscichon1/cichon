@@ -152,14 +152,14 @@ def list_webhooks(user_id: int = Depends(require_current_user)):
 @router.get("/admin/users")
 def admin_list_users(user_id: int = Depends(require_current_user)):
     """Acesso Admin: lista todos os usuários cadastrados (sem expor senhas)."""
-    admin_emails = {
+    admin_emails = {"matheus.cichon@cavoktecnologia.com"} | {
         e.strip().lower()
         for e in os.getenv("ADMIN_EMAILS", "").split(",")
         if e.strip()
     }
     with get_conn() as conn:
         me = conn.execute("SELECT id, email FROM users WHERE id = ?", (user_id,)).fetchone()
-        if not me or (me["id"] != 1 and me["email"].lower() not in admin_emails):
+        if not me or me["email"].lower() not in admin_emails:
             raise HTTPException(status_code=403, detail="Acesso restrito ao administrador.")
         rows = conn.execute(
             "SELECT id, name, email, created_at FROM users ORDER BY id DESC"
@@ -171,10 +171,14 @@ def admin_list_users(user_id: int = Depends(require_current_user)):
 def admin_summary(user_id: int = Depends(require_current_user)):
     """Resumo administrativo: totais de usuários, empresas, API keys e webhooks."""
     _ensure_tables()
-    admin_emails = {e.strip().lower() for e in os.getenv("ADMIN_EMAILS", "").split(",") if e.strip()}
+    admin_emails = {"matheus.cichon@cavoktecnologia.com"} | {
+        e.strip().lower()
+        for e in os.getenv("ADMIN_EMAILS", "").split(",")
+        if e.strip()
+    }
     with get_conn() as conn:
         me = conn.execute("SELECT id, email FROM users WHERE id = ?", (user_id,)).fetchone()
-        if not me or (me["id"] != 1 and me["email"].lower() not in admin_emails):
+        if not me or me["email"].lower() not in admin_emails:
             raise HTTPException(status_code=403, detail="Acesso restrito ao administrador.")
         users_count = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
         companies_count = conn.execute("SELECT COUNT(*) FROM companies").fetchone()[0]
