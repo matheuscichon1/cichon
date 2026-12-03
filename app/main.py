@@ -33,14 +33,9 @@ BRT_TZ = ZoneInfo("America/Sao_Paulo")
 
 
 async def _daily_legislation_scheduler() -> None:
-    """Executa diariamente às 08:00 (horário de Brasília) a varredura de legislações e NTs."""
+    """Executa a cada 2 horas (7200s) a varredura automática de legislações, NTs e FAQs fiscais."""
     while True:
-        now = datetime.now(BRT_TZ)
-        next_run = now.replace(hour=8, minute=0, second=0, microsecond=0)
-        if next_run <= now:
-            next_run += timedelta(days=1)
-        wait_seconds = (next_run - now).total_seconds()
-        await asyncio.sleep(wait_seconds)
+        await asyncio.sleep(7200)
         try:
             await asyncio.to_thread(run_sefaz_scraper, True)
             await asyncio.to_thread(run_faq_scraper)
@@ -125,3 +120,16 @@ def serve_reset_password() -> FileResponse:
 def healthcheck() -> dict[str, str]:
     """Verifica a disponibilidade do serviço."""
     return {"status": "ok"}
+
+
+@app.get("/health/details")
+def healthcheck_details() -> dict[str, object]:
+    """Verifica a disponibilidade do serviço e estatísticas básicas."""
+    from app.data.fiscal_tables import NCM_LOCAL_TABLE, UF_TAXPAYER_PORTALS
+
+    return {
+        "status": "ok",
+        "ncm_count": len(NCM_LOCAL_TABLE),
+        "uf_portals_count": len(UF_TAXPAYER_PORTALS),
+        "scraper_interval_seconds": 7200,
+    }

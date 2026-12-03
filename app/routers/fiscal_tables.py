@@ -2,7 +2,7 @@
 
 from fastapi import APIRouter, Depends, File, UploadFile
 
-from app.data.fiscal_tables import search_cfop, search_ncm, search_nfse_services, search_reforma
+from app.data.fiscal_tables import search_cfop, search_ncm, search_nfse_services, search_reforma, search_uf_portals
 from app.dependencies import require_current_user
 from app.validators import review_batch
 
@@ -49,6 +49,15 @@ def consult_nfse_services(
     return {"items": search_nfse_services(query=q, group=group)}
 
 
+@router.get("/uf-portals")
+def consult_uf_portals(
+    q: str = "",
+    _: int = Depends(require_current_user),
+):
+    """Lista portais de consulta de contribuintes (SEFAZ / CCC) para todas as 27 UFs."""
+    return {"items": search_uf_portals(query=q)}
+
+
 @router.post("/reforma/simulate-xml")
 async def simulate_reforma_from_xml(
     file: UploadFile = File(...),
@@ -74,6 +83,8 @@ async def simulate_reforma_from_xml(
             "cbs_value": round(base_value * row["cbs_rate"] / 100, 2),
             "ibs_value": round(base_value * row["ibs_rate"] / 100, 2),
             "total_value": round(base_value * (row["cbs_rate"] + row["ibs_rate"]) / 100, 2),
+            "split_payment_retido": round(base_value * (row["cbs_rate"] + row["ibs_rate"]) / 100, 2),
+            "valor_liquido_recebido": round(base_value - (base_value * (row["cbs_rate"] + row["ibs_rate"]) / 100), 2),
         }
         for row in schedule
     ]

@@ -13,6 +13,7 @@ from app.parsers import parse_invoice_xml
 from app.samples import SAMPLES
 from app.storage import save_batch_report
 from app.validators import review_batch
+from app.validators.external_apis import lookup_cep_brasilapi, lookup_cnpj_brasilapi, lookup_municipio_ibge
 
 MAX_FILE_BYTES = 10 * 1024 * 1024  # 10 MB por arquivo
 
@@ -187,3 +188,60 @@ async def tax_audit_xml(
         "items_count": len(items_audit),
         "items": items_audit,
     }
+
+
+@router.get("/validate-cnpj/{cnpj}")
+def validate_cnpj_online(cnpj: str, _user_id: int = Depends(require_current_user)):
+    """Consulta situação cadastral de CNPJ na BrasilAPI."""
+    data = lookup_cnpj_brasilapi(cnpj)
+    if data is None:
+        raise HTTPException(status_code=404, detail="CNPJ não encontrado ou serviço indisponível.")
+    return data
+
+
+@router.get("/validate-municipio/{cmun}")
+def validate_municipio_online(cmun: str, _user_id: int = Depends(require_current_user)):
+    """Valida código de município (7 dígitos) na API oficial do IBGE."""
+    data = lookup_municipio_ibge(cmun)
+    if data is None:
+        raise HTTPException(status_code=404, detail="Município não encontrado no IBGE.")
+    return data
+
+
+@router.get("/validate-cep/{cep}")
+def validate_cep_online(cep: str, _user_id: int = Depends(require_current_user)):
+    """Consulta endereço, cidade e UF de um CEP na BrasilAPI v2."""
+    data = lookup_cep_brasilapi(cep)
+    if data is None:
+        raise HTTPException(status_code=404, detail="CEP não encontrado ou serviço indisponível.")
+    return data
+
+
+@router.post("/export-print")
+def export_review_printable(
+    report: BatchReviewReport,
+    _user_id: int = Depends(require_current_user),
+) -> Response:
+    """Gera espelho HTML imprimível (Salvar como PDF) do relatório de revisão fiscal."""
+    rows_html = []
+    for doc in report.reports:
+        issues_html = "".join(
+            f"<li><strong>[{i.severity.upper()}] {i.code}</strong> ({i.location or '-'}): {i.message}"
+            + (f"<br><em>Sugestão: {i.suggestion}</em>" if i.suggestion else "")
+            + "</li>"
+            for i in doc.issues
+        ) or "<li>Nenhuma inconsistência encontrada.</li>"
+        rows_html.append(
+            f"<section style='margin-bottom:20px;border:1px solid #cbd5e1;padding:12px;border-radius:8px;'>"
+            f"<h3>{doc.filename} — {doc.document_type.upper()} ({doc.status.upper()})</h3>"
+            f"<ul>{issues_html}</ul></section>"
+        )
+    html_doc = (
+        "<!DOCTYPE html><html lang='pt-BR'><head><meta charset='UTF-8'>"
+        "<title>Espelho de Revisão Fiscal</title>"
+        "<style>body{font-family:sans-serif;padding:24px;color:#0f172a;}</style></head>"
+        f"<body><h1>Espelho de Revisão Fiscal</h1><p>Arquivos: {report.total_files} | "
+        f"Aprovadas: {report.approved_count} | Rejeitadas: {report.rejected_count}</p>"
+        f"{''.join(rows_html)}</body></html>"
+    )
+    return Response(content=html_doc, media_type="text/html; charset=utf-8")

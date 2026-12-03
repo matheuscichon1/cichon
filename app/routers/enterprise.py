@@ -3,14 +3,15 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import secrets
 import time
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
 
 from app.auth.db import get_conn
 from app.dependencies import require_current_user
+from app.schemas.enterprise import ApiKeyCreate, CompanyCreate
 
 router = APIRouter(prefix="/api/enterprise", tags=["Corporativo & ERP"])
 
@@ -43,6 +44,17 @@ def _ensure_tables() -> None:
             )
             """
         )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS webhooks (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL,
+                url TEXT NOT NULL,
+                event TEXT NOT NULL DEFAULT 'sefaz_nt_updated',
+                created_at REAL NOT NULL
+            )
+            """
+        )
 
 
 def resolve_user_by_api_key(raw_key: str) -> int | None:
@@ -52,17 +64,6 @@ def resolve_user_by_api_key(raw_key: str) -> int | None:
     with get_conn() as conn:
         row = conn.execute("SELECT user_id FROM api_keys WHERE key_hash = ?", (key_hash,)).fetchone()
     return int(row["user_id"]) if row else None
-
-
-class ApiKeyCreate(BaseModel):
-    name: str = "ERP Principal"
-
-
-class CompanyCreate(BaseModel):
-    cnpj: str
-    razao_social: str
-    uf: str = "SP"
-    regime_tributario: str = "Simples Nacional"
 
 
 @router.post("/api-keys")
@@ -120,3 +121,69 @@ def list_companies(user_id: int = Depends(require_current_user)):
             (user_id,),
         ).fetchall()
     return {"items": [dict(r) for r in rows]}
+
+
+@router.post("/webhooks")
+def register_webhook(url: str, event: str = "sefaz_nt_updated", user_id: int = Depends(require_current_user)):
+    """Cadastra um webhook para notificar ERPs sobre novas Notas Técnicas ou revisões."""
+    _ensure_tables()
+    if not url.startswith(("http://", "https://")):
+        raise HTTPException(status_code=400, detail="URL do webhook deve iniciar com http:// ou https://.")
+    with get_conn() as conn:
+        conn.execute(
+            "INSERT INTO webhooks (user_id, url, event, created_at) VALUES (?, ?, ?, ?)",
+            (user_id, url.strip(), event.strip(), time.time()),
+        )
+    return {"status": "ok", "url": url.strip(), "event": event.strip()}
+
+
+@router.get("/webhooks")
+def list_webhooks(user_id: int = Depends(require_current_user)):
+    """Lista os webhooks cadastrados pelo usuário."""
+    _ensure_tables()
+    with get_conn() as conn:
+        rows = conn.execute(
+            "SELECT id, url, event, created_at FROM webhooks WHERE user_id = ? ORDER BY id DESC",
+            (user_id,),
+        ).fetchall()
+    return {"items": [dict(r) for r in rows]}
+
+
+@router.get("/admin/users")
+def admin_list_users(user_id: int = Depends(require_current_user)):
+    """Acesso Admin: lista todos os usuários cadastrados (sem expor senhas)."""
+    admin_emails = {
+        e.strip().lower()
+        for e in os.getenv("ADMIN_EMAILS", "").split(",")
+        if e.strip()
+    }
+    with get_conn() as conn:
+        me = conn.execute("SELECT id, email FROM users WHERE id = ?", (user_id,)).fetchone()
+        if not me or (me["id"] != 1 and me["email"].lower() not in admin_emails):
+            raise HTTPException(status_code=403, detail="Acesso restrito ao administrador.")
+        rows = conn.execute(
+            "SELECT id, name, email, created_at FROM users ORDER BY id DESC"
+        ).fetchall()
+    return {"total": len(rows), "items": [dict(r) for r in rows]}
+
+
+@router.get("/admin/summary")
+def admin_summary(user_id: int = Depends(require_current_user)):
+    """Resumo administrativo: totais de usuários, empresas, API keys e webhooks."""
+    _ensure_tables()
+    admin_emails = {e.strip().lower() for e in os.getenv("ADMIN_EMAILS", "").split(",") if e.strip()}
+    with get_conn() as conn:
+        me = conn.execute("SELECT id, email FROM users WHERE id = ?", (user_id,)).fetchone()
+        if not me or (me["id"] != 1 and me["email"].lower() not in admin_emails):
+            raise HTTPException(status_code=403, detail="Acesso restrito ao administrador.")
+        users_count = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+        companies_count = conn.execute("SELECT COUNT(*) FROM companies").fetchone()[0]
+        keys_count = conn.execute("SELECT COUNT(*) FROM api_keys").fetchone()[0]
+        webhooks_count = conn.execute("SELECT COUNT(*) FROM webhooks").fetchone()[0]
+    return {
+        "users_count": users_count,
+        "companies_count": companies_count,
+        "api_keys_count": keys_count,
+        "webhooks_count": webhooks_count,
+        "scraper_interval_seconds": 7200,
+    }

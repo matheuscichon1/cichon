@@ -106,6 +106,50 @@ def search_cfop(query: str = "", op_type: str = "") -> list[dict[str, str]]:
     return results
 
 
+CCC_PORTAL_URL = "https://dfe-portal.svrs.rs.gov.br/NFE/CCC"
+
+UF_TAXPAYER_PORTALS: list[dict[str, str]] = [
+    {"uf": "AC", "name": "Acre", "sefaz_url": "https://sefaz.ac.gov.br/", "ccc_url": CCC_PORTAL_URL},
+    {"uf": "AL", "name": "Alagoas", "sefaz_url": "https://www.sefaz.al.gov.br/", "ccc_url": CCC_PORTAL_URL},
+    {"uf": "AP", "name": "Amapá", "sefaz_url": "https://www.sefaz.ap.gov.br/", "ccc_url": CCC_PORTAL_URL},
+    {"uf": "AM", "name": "Amazonas", "sefaz_url": "https://www.sefaz.am.gov.br/", "ccc_url": CCC_PORTAL_URL},
+    {"uf": "BA", "name": "Bahia", "sefaz_url": "https://www.sefaz.ba.gov.br/", "ccc_url": CCC_PORTAL_URL},
+    {"uf": "CE", "name": "Ceará", "sefaz_url": "https://www.sefaz.ce.gov.br/", "ccc_url": CCC_PORTAL_URL},
+    {"uf": "DF", "name": "Distrito Federal", "sefaz_url": "https://www.receita.fazenda.df.gov.br/", "ccc_url": CCC_PORTAL_URL},
+    {"uf": "ES", "name": "Espírito Santo", "sefaz_url": "https://sefaz.es.gov.br/", "ccc_url": CCC_PORTAL_URL},
+    {"uf": "GO", "name": "Goiás", "sefaz_url": "https://www.economia.go.gov.br/", "ccc_url": CCC_PORTAL_URL},
+    {"uf": "MA", "name": "Maranhão", "sefaz_url": "https://sistemas1.sefaz.ma.gov.br/", "ccc_url": CCC_PORTAL_URL},
+    {"uf": "MT", "name": "Mato Grosso", "sefaz_url": "https://www5.sefaz.mt.gov.br/", "ccc_url": CCC_PORTAL_URL},
+    {"uf": "MS", "name": "Mato Grosso do Sul", "sefaz_url": "https://www.sefaz.ms.gov.br/", "ccc_url": CCC_PORTAL_URL},
+    {"uf": "MG", "name": "Minas Gerais", "sefaz_url": "https://www.fazenda.mg.gov.br/", "ccc_url": CCC_PORTAL_URL},
+    {"uf": "PA", "name": "Pará", "sefaz_url": "https://www.sefa.pa.gov.br/", "ccc_url": CCC_PORTAL_URL},
+    {"uf": "PB", "name": "Paraíba", "sefaz_url": "https://www.sefaz.pb.gov.br/", "ccc_url": CCC_PORTAL_URL},
+    {"uf": "PR", "name": "Paraná", "sefaz_url": "https://www.fazenda.pr.gov.br/", "ccc_url": CCC_PORTAL_URL},
+    {"uf": "PE", "name": "Pernambuco", "sefaz_url": "https://www.sefaz.pe.gov.br/", "ccc_url": CCC_PORTAL_URL},
+    {"uf": "PI", "name": "Piauí", "sefaz_url": "https://portal.sefaz.pi.gov.br/", "ccc_url": CCC_PORTAL_URL},
+    {"uf": "RJ", "name": "Rio de Janeiro", "sefaz_url": "https://www.fazenda.rj.gov.br/", "ccc_url": CCC_PORTAL_URL},
+    {"uf": "RN", "name": "Rio Grande do Norte", "sefaz_url": "https://www.set.rn.gov.br/", "ccc_url": CCC_PORTAL_URL},
+    {"uf": "RS", "name": "Rio Grande do Sul", "sefaz_url": "https://www.sefaz.rs.gov.br/", "ccc_url": CCC_PORTAL_URL},
+    {"uf": "RO", "name": "Rondônia", "sefaz_url": "https://www.sefin.ro.gov.br/", "ccc_url": CCC_PORTAL_URL},
+    {"uf": "RR", "name": "Roraima", "sefaz_url": "https://www.sefaz.rr.gov.br/", "ccc_url": CCC_PORTAL_URL},
+    {"uf": "SC", "name": "Santa Catarina", "sefaz_url": "https://www.sef.sc.gov.br/", "ccc_url": CCC_PORTAL_URL},
+    {"uf": "SP", "name": "São Paulo", "sefaz_url": "https://www.fazenda.sp.gov.br/", "ccc_url": CCC_PORTAL_URL},
+    {"uf": "SE", "name": "Sergipe", "sefaz_url": "https://www.sefaz.se.gov.br/", "ccc_url": CCC_PORTAL_URL},
+    {"uf": "TO", "name": "Tocantins", "sefaz_url": "https://www.to.gov.br/sefaz/", "ccc_url": CCC_PORTAL_URL},
+]
+
+
+def search_uf_portals(query: str = "") -> list[dict[str, str]]:
+    """Filtra os portais de consulta de contribuinte (SEFAZ / CCC) por UF ou nome do estado."""
+    q = query.strip().lower()
+    if not q or q == "all":
+        return list(UF_TAXPAYER_PORTALS)
+    return [
+        item for item in UF_TAXPAYER_PORTALS
+        if q in item["uf"].lower() or q in item["name"].lower()
+    ]
+
+
 def search_ncm(query: str = "", use_live_api: bool = True) -> dict[str, Any]:
     """Consulta NCMs na base local e, se informado termo, tenta complementar via BrasilAPI."""
     q = query.strip()
@@ -339,6 +383,50 @@ def search_reforma(query: str = "", cst: str = "") -> list[dict[str, str]]:
     return results
 
 
+CCC_PORTAL_URL = "https://dfe-portal.svrs.rs.gov.br/NFE/CCC"
+
+UF_TAXPAYER_PORTALS: list[dict[str, str]] = [
+    {"uf": "AC", "name": "Acre", "sefaz_url": "https://sefaz.ac.gov.br/", "ccc_url": CCC_PORTAL_URL},
+    {"uf": "AL", "name": "Alagoas", "sefaz_url": "https://www.sefaz.al.gov.br/", "ccc_url": CCC_PORTAL_URL},
+    {"uf": "AP", "name": "Amapá", "sefaz_url": "https://www.sefaz.ap.gov.br/", "ccc_url": CCC_PORTAL_URL},
+    {"uf": "AM", "name": "Amazonas", "sefaz_url": "https://www.sefaz.am.gov.br/", "ccc_url": CCC_PORTAL_URL},
+    {"uf": "BA", "name": "Bahia", "sefaz_url": "https://www.sefaz.ba.gov.br/", "ccc_url": CCC_PORTAL_URL},
+    {"uf": "CE", "name": "Ceará", "sefaz_url": "https://www.sefaz.ce.gov.br/", "ccc_url": CCC_PORTAL_URL},
+    {"uf": "DF", "name": "Distrito Federal", "sefaz_url": "https://www.receita.fazenda.df.gov.br/", "ccc_url": CCC_PORTAL_URL},
+    {"uf": "ES", "name": "Espírito Santo", "sefaz_url": "https://sefaz.es.gov.br/", "ccc_url": CCC_PORTAL_URL},
+    {"uf": "GO", "name": "Goiás", "sefaz_url": "https://www.economia.go.gov.br/", "ccc_url": CCC_PORTAL_URL},
+    {"uf": "MA", "name": "Maranhão", "sefaz_url": "https://sistemas1.sefaz.ma.gov.br/", "ccc_url": CCC_PORTAL_URL},
+    {"uf": "MT", "name": "Mato Grosso", "sefaz_url": "https://www5.sefaz.mt.gov.br/", "ccc_url": CCC_PORTAL_URL},
+    {"uf": "MS", "name": "Mato Grosso do Sul", "sefaz_url": "https://www.sefaz.ms.gov.br/", "ccc_url": CCC_PORTAL_URL},
+    {"uf": "MG", "name": "Minas Gerais", "sefaz_url": "https://www.fazenda.mg.gov.br/", "ccc_url": CCC_PORTAL_URL},
+    {"uf": "PA", "name": "Pará", "sefaz_url": "https://www.sefa.pa.gov.br/", "ccc_url": CCC_PORTAL_URL},
+    {"uf": "PB", "name": "Paraíba", "sefaz_url": "https://www.sefaz.pb.gov.br/", "ccc_url": CCC_PORTAL_URL},
+    {"uf": "PR", "name": "Paraná", "sefaz_url": "https://www.fazenda.pr.gov.br/", "ccc_url": CCC_PORTAL_URL},
+    {"uf": "PE", "name": "Pernambuco", "sefaz_url": "https://www.sefaz.pe.gov.br/", "ccc_url": CCC_PORTAL_URL},
+    {"uf": "PI", "name": "Piauí", "sefaz_url": "https://portal.sefaz.pi.gov.br/", "ccc_url": CCC_PORTAL_URL},
+    {"uf": "RJ", "name": "Rio de Janeiro", "sefaz_url": "https://www.fazenda.rj.gov.br/", "ccc_url": CCC_PORTAL_URL},
+    {"uf": "RN", "name": "Rio Grande do Norte", "sefaz_url": "https://www.set.rn.gov.br/", "ccc_url": CCC_PORTAL_URL},
+    {"uf": "RS", "name": "Rio Grande do Sul", "sefaz_url": "https://www.sefaz.rs.gov.br/", "ccc_url": CCC_PORTAL_URL},
+    {"uf": "RO", "name": "Rondônia", "sefaz_url": "https://www.sefin.ro.gov.br/", "ccc_url": CCC_PORTAL_URL},
+    {"uf": "RR", "name": "Roraima", "sefaz_url": "https://www.sefaz.rr.gov.br/", "ccc_url": CCC_PORTAL_URL},
+    {"uf": "SC", "name": "Santa Catarina", "sefaz_url": "https://www.sef.sc.gov.br/", "ccc_url": CCC_PORTAL_URL},
+    {"uf": "SP", "name": "São Paulo", "sefaz_url": "https://www.fazenda.sp.gov.br/", "ccc_url": CCC_PORTAL_URL},
+    {"uf": "SE", "name": "Sergipe", "sefaz_url": "https://www.sefaz.se.gov.br/", "ccc_url": CCC_PORTAL_URL},
+    {"uf": "TO", "name": "Tocantins", "sefaz_url": "https://www.to.gov.br/sefaz/", "ccc_url": CCC_PORTAL_URL},
+]
+
+
+def search_uf_portals(query: str = "") -> list[dict[str, str]]:
+    """Filtra os portais de consulta de contribuinte (SEFAZ / CCC) por UF ou nome do estado."""
+    q = query.strip().lower()
+    if not q or q == "all":
+        return list(UF_TAXPAYER_PORTALS)
+    return [
+        item for item in UF_TAXPAYER_PORTALS
+        if q in item["uf"].lower() or q in item["name"].lower()
+    ]
+
+
 NFSE_SERVICE_CODES: list[dict[str, str]] = [
     {"code": "01.01", "group": "01 - Informática", "nbs": "1.1502.10.00", "description": "Análise e desenvolvimento de sistemas", "cIndOp": "300201", "aliquota": "2% a 5%"},
     {"code": "01.02", "group": "01 - Informática", "nbs": "1.1502.20.00", "description": "Programação", "cIndOp": "300201", "aliquota": "2% a 5%"},
@@ -383,3 +471,47 @@ def search_nfse_services(query: str = "", group: str = "") -> list[dict[str, str
                 continue
         results.append(item)
     return results
+
+
+CCC_PORTAL_URL = "https://dfe-portal.svrs.rs.gov.br/NFE/CCC"
+
+UF_TAXPAYER_PORTALS: list[dict[str, str]] = [
+    {"uf": "AC", "name": "Acre", "sefaz_url": "https://sefaz.ac.gov.br/", "ccc_url": CCC_PORTAL_URL},
+    {"uf": "AL", "name": "Alagoas", "sefaz_url": "https://www.sefaz.al.gov.br/", "ccc_url": CCC_PORTAL_URL},
+    {"uf": "AP", "name": "Amapá", "sefaz_url": "https://www.sefaz.ap.gov.br/", "ccc_url": CCC_PORTAL_URL},
+    {"uf": "AM", "name": "Amazonas", "sefaz_url": "https://www.sefaz.am.gov.br/", "ccc_url": CCC_PORTAL_URL},
+    {"uf": "BA", "name": "Bahia", "sefaz_url": "https://www.sefaz.ba.gov.br/", "ccc_url": CCC_PORTAL_URL},
+    {"uf": "CE", "name": "Ceará", "sefaz_url": "https://www.sefaz.ce.gov.br/", "ccc_url": CCC_PORTAL_URL},
+    {"uf": "DF", "name": "Distrito Federal", "sefaz_url": "https://www.receita.fazenda.df.gov.br/", "ccc_url": CCC_PORTAL_URL},
+    {"uf": "ES", "name": "Espírito Santo", "sefaz_url": "https://sefaz.es.gov.br/", "ccc_url": CCC_PORTAL_URL},
+    {"uf": "GO", "name": "Goiás", "sefaz_url": "https://www.economia.go.gov.br/", "ccc_url": CCC_PORTAL_URL},
+    {"uf": "MA", "name": "Maranhão", "sefaz_url": "https://sistemas1.sefaz.ma.gov.br/", "ccc_url": CCC_PORTAL_URL},
+    {"uf": "MT", "name": "Mato Grosso", "sefaz_url": "https://www5.sefaz.mt.gov.br/", "ccc_url": CCC_PORTAL_URL},
+    {"uf": "MS", "name": "Mato Grosso do Sul", "sefaz_url": "https://www.sefaz.ms.gov.br/", "ccc_url": CCC_PORTAL_URL},
+    {"uf": "MG", "name": "Minas Gerais", "sefaz_url": "https://www.fazenda.mg.gov.br/", "ccc_url": CCC_PORTAL_URL},
+    {"uf": "PA", "name": "Pará", "sefaz_url": "https://www.sefa.pa.gov.br/", "ccc_url": CCC_PORTAL_URL},
+    {"uf": "PB", "name": "Paraíba", "sefaz_url": "https://www.sefaz.pb.gov.br/", "ccc_url": CCC_PORTAL_URL},
+    {"uf": "PR", "name": "Paraná", "sefaz_url": "https://www.fazenda.pr.gov.br/", "ccc_url": CCC_PORTAL_URL},
+    {"uf": "PE", "name": "Pernambuco", "sefaz_url": "https://www.sefaz.pe.gov.br/", "ccc_url": CCC_PORTAL_URL},
+    {"uf": "PI", "name": "Piauí", "sefaz_url": "https://portal.sefaz.pi.gov.br/", "ccc_url": CCC_PORTAL_URL},
+    {"uf": "RJ", "name": "Rio de Janeiro", "sefaz_url": "https://www.fazenda.rj.gov.br/", "ccc_url": CCC_PORTAL_URL},
+    {"uf": "RN", "name": "Rio Grande do Norte", "sefaz_url": "https://www.set.rn.gov.br/", "ccc_url": CCC_PORTAL_URL},
+    {"uf": "RS", "name": "Rio Grande do Sul", "sefaz_url": "https://www.sefaz.rs.gov.br/", "ccc_url": CCC_PORTAL_URL},
+    {"uf": "RO", "name": "Rondônia", "sefaz_url": "https://www.sefin.ro.gov.br/", "ccc_url": CCC_PORTAL_URL},
+    {"uf": "RR", "name": "Roraima", "sefaz_url": "https://www.sefaz.rr.gov.br/", "ccc_url": CCC_PORTAL_URL},
+    {"uf": "SC", "name": "Santa Catarina", "sefaz_url": "https://www.sef.sc.gov.br/", "ccc_url": CCC_PORTAL_URL},
+    {"uf": "SP", "name": "São Paulo", "sefaz_url": "https://www.fazenda.sp.gov.br/", "ccc_url": CCC_PORTAL_URL},
+    {"uf": "SE", "name": "Sergipe", "sefaz_url": "https://www.sefaz.se.gov.br/", "ccc_url": CCC_PORTAL_URL},
+    {"uf": "TO", "name": "Tocantins", "sefaz_url": "https://www.to.gov.br/sefaz/", "ccc_url": CCC_PORTAL_URL},
+]
+
+
+def search_uf_portals(query: str = "") -> list[dict[str, str]]:
+    """Filtra os portais de consulta de contribuinte (SEFAZ / CCC) por UF ou nome do estado."""
+    q = query.strip().lower()
+    if not q or q == "all":
+        return list(UF_TAXPAYER_PORTALS)
+    return [
+        item for item in UF_TAXPAYER_PORTALS
+        if q in item["uf"].lower() or q in item["name"].lower()
+    ]

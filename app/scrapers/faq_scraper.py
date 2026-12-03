@@ -235,6 +235,96 @@ SEED_FAQS: list[dict[str, str]] = [
         "solution": "Consulte a aba 'cIndOp × cClassTrib' para cruzar o tipo de operação, o local do consumo e o enquadramento legal antes de transmitir o XML.",
         "source_url": "https://www.nfe.fazenda.gov.br/portal/listaConteudo.aspx?tipoConteudo=04BIflQt1aY=",
     },
+    {
+        "code": "CST 00 - ICMS",
+        "title": "Tributada integralmente (ICMS)",
+        "doc_type": "NF-e / NFC-e",
+        "category": "Tributação / ICMS",
+        "description": "CST 00 do ICMS indica operação tributada integralmente, sem redução de base de cálculo, isenção ou substituição tributária.",
+        "solution": "Informe vBC, pICMS e vICMS normalmente no grupo <ICMS00>.",
+        "source_url": "https://www.confaz.fazenda.gov.br/",
+    },
+    {
+        "code": "CST 10 - ICMS",
+        "title": "Tributada e com cobrança do ICMS por substituição tributária",
+        "doc_type": "NF-e / NFC-e",
+        "category": "Tributação / ICMS-ST",
+        "description": "CST 10 do ICMS aplica-se ao contribuinte substituto que destaca o ICMS próprio e também retém o ICMS-ST.",
+        "solution": "Preencha <ICMS10> com os campos do ICMS próprio (vBC, pICMS, vICMS) e do ICMS-ST (vBCST, pICMSST, vICMSST).",
+        "source_url": "https://www.confaz.fazenda.gov.br/",
+    },
+    {
+        "code": "CST 20 - ICMS",
+        "title": "Com redução de base de cálculo (ICMS)",
+        "doc_type": "NF-e / NFC-e",
+        "category": "Tributação / ICMS",
+        "description": "CST 20 do ICMS é utilizado quando a operação possui benefício fiscal de redução na base de cálculo do ICMS (ex: cesta básica estadual, máquinas/equipamentos conforme convênio).",
+        "solution": "No grupo <ICMS20>, informe pRedBC (percentual de redução), vBC já reduzida, pICMS e vICMS. Se houver desoneração exigida pela UF, informe vICMSDeson e motDesICMS.",
+        "source_url": "https://www.confaz.fazenda.gov.br/",
+    },
+    {
+        "code": "CST 40 / 41 / 50 - ICMS",
+        "title": "Isenta (40), Não tributada (41) ou Suspensão (50) do ICMS",
+        "doc_type": "NF-e / NFC-e",
+        "category": "Tributação / ICMS",
+        "description": "CST 40 (Isenta), 41 (Não tributada) e 50 (Suspensão) dispensam o destaque de ICMS próprio na operação.",
+        "solution": "Utilize o grupo <ICMS40> e informe vICMSDeson/motDesICMS quando exigido pela legislação da UF.",
+        "source_url": "https://www.confaz.fazenda.gov.br/",
+    },
+    {
+        "code": "CST 60 - ICMS",
+        "title": "ICMS cobrado anteriormente por substituição tributária",
+        "doc_type": "NF-e / NFC-e",
+        "category": "Tributação / ICMS-ST",
+        "description": "CST 60 do ICMS é usado pelo contribuinte substituído na revenda de mercadoria cujo ICMS-ST já foi retido na etapa anterior.",
+        "solution": "No grupo <ICMS60>, informe vBCSTRet, pST, vICMSSubstituto e vICMSSTRet conforme a nota de entrada (atenção à Rejeição 938).",
+        "source_url": "https://www.confaz.fazenda.gov.br/",
+    },
+    {
+        "code": "Cálculo DIFAL (EC 87/2015)",
+        "title": "Cálculo do DIFAL para Consumidor Final Não Contribuinte",
+        "doc_type": "NF-e",
+        "category": "Cálculo / Tributação",
+        "description": "Nas operações interestaduais destinadas a consumidor final não contribuinte (indIEDest=9, CFOP 6108), incide o Diferencial de Alíquotas (DIFAL) previsto na EC 87/2015 e LC 190/2022.",
+        "solution": "Calcule a diferença entre a alíquota interna da UF de destino e a alíquota interestadual (4%, 7% ou 12%) e preencha o grupo <ICMSUFDest> (vBCUFDest, pICMSUFDest, pICMSInter, vICMSUFDest).",
+        "source_url": "https://www.planalto.gov.br/ccivil_03/leis/lcp/lcp190.htm",
+    },
+    {
+        "code": "NFS-e - Retenções (LC 116 / Lei 10.833)",
+        "title": "Regras de Retenção de ISS, PIS, COFINS, CSLL e IRRF na NFS-e",
+        "doc_type": "NFS-e",
+        "category": "Cálculo / Retenções",
+        "description": "Na NFS-e, o ISS pode ser retido pelo tomador nos casos previstos no Art. 6º da LC 116/2003. Já PIS (0,65%), COFINS (3,0%), CSLL (1,0%) — CSRF 4,65% (Lei 10.833/2003, Art. 30) — e IRRF (1,0% ou 1,5%) aplicam-se a serviços profissionais entre pessoas jurídicas não optantes pelo Simples Nacional.",
+        "solution": "Verifique o enquadramento do prestador (Simples Nacional é dispensado de retenção de CSRF/IRRF) e preencha issRetido, vRetPIS, vRetCOFINS, vRetCSLL e vRetIRRF.",
+        "source_url": "https://www.planalto.gov.br/ccivil_03/leis/lcp/lcp116.htm",
+    },
+    {
+        "code": "NFS-e - Local de Incidência (Art. 3º LC 116)",
+        "title": "Onde o ISS é devido: Município do Prestador vs. Local da Prestação",
+        "doc_type": "NFS-e",
+        "category": "Legislação / ISS",
+        "description": "Pela regra geral da LC 116/2003 (Art. 3º), o ISS é devido no município do estabelecimento prestador, exceto para os serviços listados nos incisos I a XXV (ex: construção civil 7.02/7.05, vigilância, limpeza, eventos 12.xx), nos quais o imposto é devido no local da prestação.",
+        "solution": "Informe corretamente o código IBGE do município de incidência (cMunFG / MunicipioIncidencia) para evitar rejeição ou bitributação.",
+        "source_url": "https://www.planalto.gov.br/ccivil_03/leis/lcp/lcp116.htm",
+    },
+    {
+        "code": "CT-e (Modelo 57) - Ajuste SINIEF 09/2007",
+        "title": "Regras de Emissão e Validação do CT-e (Conhecimento de Transporte Eletrônico)",
+        "doc_type": "CT-e",
+        "category": "MOC / Transporte",
+        "description": "O CT-e modelo 57 acoberta prestações de serviço de transporte de cargas (rodoviário, aéreo, aquaviário, ferroviário, dutoviário). Exige chave de acesso de 44 dígitos, vínculo com NF-e transportada (<infNFe>) e, quando aplicável, emissão de MDF-e.",
+        "solution": "Valide os dados do remetente, destinatário, tomador do serviço (toma3/toma4), CFOP de transporte (5351-5359 / 6351-6359) e chaves das NF-es vinculadas.",
+        "source_url": "https://www.confaz.fazenda.gov.br/legislacao/ajustes/2007/aj_009_07",
+    },
+    {
+        "code": "CT-e OS (Modelo 67) - Ajuste SINIEF 36/2019",
+        "title": "Diferença entre CT-e (57) e CT-e OS (67 - Outros Serviços)",
+        "doc_type": "CT-e OS",
+        "category": "MOC / Transporte",
+        "description": "O CT-e OS (modelo 67) é obrigatório para transporte de pessoas/passageiros (fretamento/turismo), transporte de valores e excesso de bagagem, substituindo a antiga Nota Fiscal de Serviço de Transporte (modelo 7).",
+        "solution": "Utilize o modelo 67 no leiaute específico de CT-e OS, informando os dados do tomador, percurso (UFIni/UFFim) e seguro obrigatório quando aplicável.",
+        "source_url": "https://www.cte.fazenda.gov.br/portal/",
+    },
 ]
 
 
@@ -378,7 +468,10 @@ def answer_fiscal_question(question: str) -> dict[str, Any]:
     top_matches = [item[1] for item in scored[:3]]
 
     nt_matches = list_technical_notes(query=q, limit=3)
-    reforma_matches = search_reforma(query=q)[:3]
+    is_legacy_tax = any(k in q for k in ("icms", "ipi", "pis", "cofins", "csosn")) and not any(
+        k in q for k in ("ibs", "cbs", "reforma", "cclasstrib", "cindop")
+    )
+    reforma_matches = [] if is_legacy_tax else search_reforma(query=q)[:3]
     cfop_matches = search_cfop(query=q)[:2]
     nfse_matches = search_nfse_services(query=q)[:2]
     ncm_matches = (
