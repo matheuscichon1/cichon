@@ -103,7 +103,7 @@ export function App() {
             onClick={() => setActiveTab('admin')}
           >
             <ShieldCheck size={18} />
-            <span>Admin &amp; Split Payment</span>
+            <span>Admin</span>
           </button>
         </nav>
 
