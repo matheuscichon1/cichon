@@ -5,6 +5,7 @@ interface AdminUser {
   id: number;
   name: string;
   email: string;
+  company?: string;
   created_at: number;
 }
 
@@ -78,6 +79,7 @@ export function AdminTab() {
                     <th>ID</th>
                     <th>Nome</th>
                     <th>E-mail</th>
+                    <th>Empresa</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -86,6 +88,7 @@ export function AdminTab() {
                       <td>{u.id}</td>
                       <td>{u.name}</td>
                       <td>{u.email}</td>
+                      <td>{u.company || '-'}</td>
                     </tr>
                   ))}
                 </tbody>

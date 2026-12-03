@@ -162,7 +162,14 @@ def admin_list_users(user_id: int = Depends(require_current_user)):
         if not me or me["email"].lower() not in admin_emails:
             raise HTTPException(status_code=403, detail="Acesso restrito ao administrador.")
         rows = conn.execute(
-            "SELECT id, name, email, created_at FROM users ORDER BY id DESC"
+            """
+            SELECT u.id, u.name, u.email, u.created_at,
+                   COALESCE(GROUP_CONCAT(c.razao_social || ' (' || c.cnpj || ')', ', '), '-') AS company
+            FROM users u
+            LEFT JOIN companies c ON c.user_id = u.id
+            GROUP BY u.id
+            ORDER BY u.id DESC
+            """
         ).fetchall()
     return {"total": len(rows), "items": [dict(r) for r in rows]}
 
