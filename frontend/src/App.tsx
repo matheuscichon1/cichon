@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import {
   Bot,
+  Building2,
+  GitCompare,
   LayoutDashboard,
   LogOut,
   ShieldCheck,
@@ -10,13 +12,15 @@ import {
 import { AdminTab } from './components/AdminTab';
 import { AiTab } from './components/AiTab';
 import { AuthView } from './components/AuthView';
+import { ComparatorTab } from './components/ComparatorTab';
 import { DashboardTab } from './components/DashboardTab';
+import { EnterpriseTab } from './components/EnterpriseTab';
 import { ReviewerTab } from './components/ReviewerTab';
 import { TablesTab } from './components/TablesTab';
 import { api } from './services/api';
 import type { User } from './types/api';
 
-type ActiveTab = 'dashboard' | 'reviewer' | 'ai' | 'tables' | 'admin';
+type ActiveTab = 'dashboard' | 'reviewer' | 'comparator' | 'ai' | 'tables' | 'enterprise' | 'admin';
 
 export function App() {
   const [user, setUser] = useState<User | null>(null);
@@ -99,6 +103,22 @@ export function App() {
           </button>
           <button
             type="button"
+            className={activeTab === 'comparator' ? 'active' : ''}
+            onClick={() => setActiveTab('comparator')}
+          >
+            <GitCompare size={18} />
+            <span>Comparador XML/JSON</span>
+          </button>
+          <button
+            type="button"
+            className={activeTab === 'enterprise' ? 'active' : ''}
+            onClick={() => setActiveTab('enterprise')}
+          >
+            <Building2 size={18} />
+            <span>Empresas &amp; API</span>
+          </button>
+          <button
+            type="button"
             className={activeTab === 'admin' ? 'active' : ''}
             onClick={() => setActiveTab('admin')}
           >
@@ -136,6 +156,8 @@ export function App() {
         {activeTab === 'reviewer' && <ReviewerTab />}
         {activeTab === 'ai' && <AiTab />}
         {activeTab === 'tables' && <TablesTab />}
+        {activeTab === 'comparator' && <ComparatorTab />}
+        {activeTab === 'enterprise' && <EnterpriseTab />}
         {activeTab === 'admin' && <AdminTab />}
       </main>
     </div>
