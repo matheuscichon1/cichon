@@ -3,23 +3,40 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<<<<<<< HEAD
   <meta name="theme-color" content="#3b82f6" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <link rel="manifest" href="/static/manifest.json" />
   <title>Revisor Automático de Notas Fiscais</title>
   <link rel="stylesheet" href="/static/styles.css?v=3" />
+=======
+  <title>kmmsys • Revisor Automático</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+>>>>>>> 2908841 (wip: salvar trabalho local antes de sincronizar)
 </head>
 <body>
-  <header class="topbar">
-    <div class="container topbar-inner">
-      <div class="brand">
-        <span class="brand-badge">NF</span>
-        <div>
-          <h1>Revisor Automático de Notas Fiscais</h1>
-          <p>Validação estrutural, schema XSD, códigos fiscais e cálculos de NF-e, NFC-e e NFS-e</p>
+  <div class="app-shell">
+    <aside class="sidebar" aria-label="Menu principal">
+      <div class="sidebar-brand">
+        <div class="kmmsys-logo" aria-label="kmmsys tecnologia">
+          <svg width="38" height="38" viewBox="0 0 42 42" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Logo kmmsys">
+            <rect width="42" height="42" rx="11" fill="url(#kmmsys_grad)" />
+            <path d="M12 12V30M12 21L21 12M16 17L22 30M25 15L29 21L25 27" stroke="#FFFFFF" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" />
+            <defs>
+              <linearGradient id="kmmsys_grad" x1="0" y1="0" x2="42" y2="42" gradientUnits="userSpaceOnUse">
+                <stop stop-color="#0F172A" />
+                <stop offset="1" stop-color="#2563EB" />
+              </linearGradient>
+            </defs>
+          </svg>
+          <div class="kmmsys-wordmark">
+            <span class="kmmsys-name">kmmsys</span>
+            <span class="kmmsys-tag">tecnologia fiscal</span>
+          </div>
         </div>
       </div>
+<<<<<<< HEAD
       <div class="topbar-user">
         <select id="theme-select" aria-label="Tema" title="Tema da interface" style="padding: 6px 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface-alt); color: var(--text); font-size: 0.82rem;">
           <option value="system">Sistema (OS)</option>
@@ -343,6 +360,245 @@
       </section>
     </section>
   </main>
+=======
+
+      <nav class="sidebar-nav">
+        <button class="nav-item active" type="button" data-panel="panel-revisor">Revisor Automático</button>
+        <button class="nav-item" type="button" data-panel="panel-erros">Consulta de Erros</button>
+        <button class="nav-item" type="button" data-panel="panel-legislacao">Legislação &amp; Diários</button>
+        <button class="nav-item" type="button" data-panel="panel-reforma">Reforma Tributária</button>
+        <button class="nav-item" type="button" data-panel="panel-comparador">Comparador de JSON</button>
+        <button class="nav-item" type="button" data-panel="panel-ia">Assistente IA</button>
+        <button class="nav-item" type="button" data-panel="panel-login">Acesso / Login</button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <button id="theme-toggle-btn" class="btn btn-secondary btn-full" type="button">Modo AMOLED</button>
+        <div class="sidebar-meta">
+          <span id="db-status-badge" class="db-badge">Modo local</span>
+          <a class="docs-link" href="/docs" target="_blank" rel="noopener">API Docs</a>
+        </div>
+      </div>
+    </aside>
+
+    <div class="workspace">
+      <header class="topbar">
+        <div class="topbar-inner">
+          <h1 id="page-title">Revisor Automático</h1>
+          <span id="user-session-badge" class="db-badge hidden"></span>
+        </div>
+      </header>
+
+      <main class="main-content">
+        <section id="error-banner" class="error-banner hidden" role="alert"></section>
+
+        <!-- Painel 1: Revisor Automático -->
+        <div id="panel-revisor" class="panel active">
+          <section class="card upload-card">
+            <div id="drop-zone" class="drop-zone" tabindex="0" role="button" aria-label="Selecionar ou arrastar arquivos XML">
+              <input id="xml-input" type="file" accept=".xml,text/xml,application/xml" multiple hidden />
+              <div class="drop-icon">XML / JSON</div>
+              <h2>Arraste suas notas fiscais aqui</h2>
+              <p>NF-e, NFS-e (ABRASF, Nacional, SIGISS) ou JSON de ERP</p>
+              <div id="selected-files" class="selected-files"></div>
+            </div>
+
+            <div class="upload-options">
+              <div class="actions-row">
+                <button id="review-btn" class="btn btn-primary" type="button" disabled>Analisar notas</button>
+                <input id="json-import-input" type="file" accept=".json,application/json" hidden />
+                <button id="import-json-btn" class="btn btn-secondary" type="button">Importar JSON</button>
+                <button id="clear-btn" class="btn btn-ghost" type="button">Limpar</button>
+              </div>
+
+              <details class="advanced-options">
+                <summary>Opções avançadas (Schema XSD)</summary>
+                <label class="xsd-picker">
+                  <span>Arquivo XSD opcional:</span>
+                  <input id="xsd-input" type="file" accept=".xsd" />
+                </label>
+              </details>
+            </div>
+
+            <div class="samples-bar">
+              <span>Testar agora:</span>
+              <button class="btn btn-sample" type="button" data-sample="nfe_valida">NF-e válida</button>
+              <button class="btn btn-sample" type="button" data-sample="nfe_erros">NF-e com erros</button>
+              <button class="btn btn-sample" type="button" data-sample="nfse_erros">NFS-e com divergências</button>
+              <button class="btn btn-sample" type="button" data-sample="todos">Lote completo</button>
+            </div>
+          </section>
+
+          <section id="results-section" class="results-section hidden">
+            <div class="kpi-grid">
+              <div class="kpi-card"><span class="kpi-label">Notas</span><strong id="kpi-total" class="kpi-value">0</strong></div>
+              <div class="kpi-card kpi-ok"><span class="kpi-label">Aprovadas</span><strong id="kpi-approved" class="kpi-value">0</strong></div>
+              <div class="kpi-card kpi-warn"><span class="kpi-label">Alertas</span><strong id="kpi-warning" class="kpi-value">0</strong></div>
+              <div class="kpi-card kpi-err"><span class="kpi-label">Reprovadas</span><strong id="kpi-rejected" class="kpi-value">0</strong></div>
+              <div class="kpi-card"><span class="kpi-label">Ocorrências</span><strong id="kpi-issues" class="kpi-value">0</strong></div>
+            </div>
+
+            <div class="toolbar">
+              <div class="filter-group" role="group" aria-label="Filtrar por severidade">
+                <button class="filter-btn active" type="button" data-filter="todos">Todas</button>
+                <button class="filter-btn" type="button" data-filter="critico">Críticos</button>
+                <button class="filter-btn" type="button" data-filter="alerta">Alertas</button>
+                <button class="filter-btn" type="button" data-filter="info">Informativos</button>
+              </div>
+              <div class="export-group">
+                <button id="export-json-btn" class="btn btn-secondary" type="button">Exportar JSON</button>
+                <button id="export-csv-btn" class="btn btn-secondary" type="button">Exportar CSV</button>
+              </div>
+            </div>
+
+            <div id="reports-container" class="reports-container"></div>
+          </section>
+        </div>
+
+        <!-- Painel 2: Consulta de Erros -->
+        <div id="panel-erros" class="panel">
+          <section class="card">
+            <div class="section-header">
+              <h2>Consultar código de erro</h2>
+              <span class="section-hint">Cole o código da SEFAZ ou do validador</span>
+            </div>
+            <form id="error-lookup-form" class="command-bar">
+              <span class="command-prompt" aria-hidden="true">&gt;_</span>
+              <input id="error-code-input" type="text" placeholder="Ex: 564, 204, 610, CHAVE_INVALIDA..." autocomplete="off" />
+              <button class="btn btn-primary" type="submit">Consultar</button>
+            </form>
+            <div class="quick-codes">
+              <span>Rápidos:</span>
+              <button class="chip-btn" type="button" data-code="564">564</button>
+              <button class="chip-btn" type="button" data-code="204">204</button>
+              <button class="chip-btn" type="button" data-code="610">610</button>
+              <button class="chip-btn" type="button" data-code="CHAVE_INVALIDA">CHAVE_INVALIDA</button>
+            </div>
+            <div id="error-lookup-result" class="lookup-result hidden"></div>
+          </section>
+        </div>
+
+        <!-- Painel 3: Legislação & Diários Oficiais -->
+        <div id="panel-legislacao" class="panel">
+          <div class="assist-grid">
+            <section class="card">
+              <div class="section-header">
+                <h2>Revisor Tributário por Estado (UF)</h2>
+                <span class="section-hint">Selecione qualquer uma das 27 UFs do Brasil</span>
+              </div>
+              <div class="uf-controls">
+                <select id="uf-select" aria-label="Selecione o estado">
+                  <option value="">Selecione um estado (UF)...</option>
+                </select>
+                <div class="quick-codes">
+                  <button class="uf-chip" type="button" data-uf="SP">SP</button>
+                  <button class="uf-chip" type="button" data-uf="GO">GO</button>
+                  <button class="uf-chip" type="button" data-uf="PR">PR</button>
+                  <button class="uf-chip" type="button" data-uf="SC">SC</button>
+                  <button class="uf-chip" type="button" data-uf="MG">MG</button>
+                  <button class="uf-chip" type="button" data-uf="RJ">RJ</button>
+                </div>
+              </div>
+              <div id="uf-result" class="lookup-result hidden"></div>
+            </section>
+
+            <section class="card">
+              <div class="section-header">
+                <h2>Diários Oficiais (Estados e Municípios)</h2>
+                <span class="section-hint">Busque atos normativos por UF ou palavra-chave</span>
+              </div>
+              <form id="gazette-form" class="command-bar">
+                <span class="command-prompt" aria-hidden="true">DOE&gt;</span>
+                <input id="gazette-query-input" type="text" placeholder="Ex: SP, ICMS, ISS, TTD, municipal..." autocomplete="off" />
+                <button class="btn btn-primary" type="submit">Buscar</button>
+              </form>
+              <div id="gazette-results" class="gazette-list"></div>
+            </section>
+          </div>
+        </div>
+
+        <!-- Painel 4: Reforma Tributária -->
+        <div id="panel-reforma" class="panel">
+          <section class="card">
+            <div class="section-header">
+              <h2>Notas Técnicas da Reforma Tributária (IBS, CBS e IS)</h2>
+              <span class="section-hint">Regras aplicadas automaticamente na revisão de NF-e e NFS-e</span>
+            </div>
+            <div id="tax-reform-list" class="gazette-list"></div>
+          </section>
+        </div>
+
+        <!-- Painel 5: Comparador de JSON -->
+        <div id="panel-comparador" class="panel">
+          <section class="card">
+            <div class="section-header">
+              <h2>Comparador de JSON</h2>
+              <span class="section-hint">Edite o JSON corrigido, visualize o diff e envie via API</span>
+            </div>
+            <div class="diff-inputs">
+              <div>
+                <label for="json-original-input"><strong>JSON Original</strong></label>
+                <textarea id="json-original-input" rows="9" placeholder="Cole aqui o JSON original da nota..."></textarea>
+              </div>
+              <div>
+                <label for="json-modified-input"><strong>JSON Corrigido</strong></label>
+                <textarea id="json-modified-input" rows="9" placeholder="Edite aqui os campos corrigidos..."></textarea>
+              </div>
+            </div>
+            <div class="actions-row" style="margin-top: 12px;">
+              <button id="apply-json-fix-btn" class="btn btn-primary" type="button">Aplicar correção e enviar via API</button>
+            </div>
+            <pre id="git-diff-output" class="git-diff hidden"></pre>
+            <div id="accounting-msg-box" class="lookup-result hidden"></div>
+          </section>
+        </div>
+
+        <!-- Painel 6: Assistente IA -->
+        <div id="panel-ia" class="panel">
+          <section class="card">
+            <div class="section-header">
+              <h2>Assistente Tributário IA (kmmsys)</h2>
+              <span class="section-hint">Populado com legislações das UFs, Reforma Tributária, erros e notas corrigidas</span>
+            </div>
+            <div id="chat-messages" class="chat-messages">
+              <div class="chat-bubble bot">Olá! Sou o assistente tributário da kmmsys. Pergunte sobre qualquer UF (ex: SP, GO, PR), Reforma Tributária (IBS/CBS), código de erro (ex: 564) ou notas corrigidas.</div>
+            </div>
+            <form id="chat-form" class="command-bar" style="margin-top: 12px;">
+              <span class="command-prompt" aria-hidden="true">IA&gt;</span>
+              <input id="chat-input" type="text" placeholder="Digite sua dúvida tributária..." autocomplete="off" />
+              <button class="btn btn-primary" type="submit">Perguntar</button>
+            </form>
+          </section>
+        </div>
+
+        <!-- Painel 7: Acesso / Login -->
+        <div id="panel-login" class="panel">
+          <section class="card auth-card">
+            <div class="section-header">
+              <h2>Acesso por E-mail</h2>
+              <span class="section-hint">Receba sua senha automática no e-mail para entrar</span>
+            </div>
+            <form id="request-pass-form" class="auth-form">
+              <label for="auth-email-input"><strong>E-mail</strong></label>
+              <div class="auth-row">
+                <input id="auth-email-input" type="email" required placeholder="seu@email.com" />
+                <button class="btn btn-secondary" type="submit">Enviar senha</button>
+              </div>
+            </form>
+            <form id="login-form" class="auth-form" style="margin-top: 14px;">
+              <label for="auth-pass-input"><strong>Senha recebida</strong></label>
+              <div class="auth-row">
+                <input id="auth-pass-input" type="password" required placeholder="Cole a senha recebida..." />
+                <button class="btn btn-primary" type="submit">Entrar</button>
+              </div>
+            </form>
+            <div id="auth-feedback" class="lookup-result hidden"></div>
+          </section>
+        </div>
+      </main>
+    </div>
+  </div>
+>>>>>>> 2908841 (wip: salvar trabalho local antes de sincronizar)
 
   <footer class="container" style="padding: 20px 0 32px; color: #94a3b8; font-size: 0.82rem; text-align: center;">
     Revisor Automático de Notas Fiscais • NF-e, NFC-e &amp; NFS-e • Reforma Tributária (IBS/CBS)

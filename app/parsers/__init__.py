@@ -14,10 +14,12 @@ def parse_invoice_xml(xml_bytes: bytes, filename: str) -> tuple[etree._Element, 
     root = parse_xml_bytes(xml_bytes)
     doc_type = detect_document_type(root)
 
-    if doc_type in ("nfe", "nfce"):
+    if doc_type == "nfe":
         return root, parse_nfe_xml(root, filename, doc_type)
-    if doc_type == "nfse":
-        return root, parse_nfse_xml(root, filename)
+    if doc_type in ("nfse", "nfse_nacional"):
+        parsed = parse_nfse_xml(root, filename)
+        parsed.document_type = doc_type
+        return root, parsed
 
     return root, ParsedInvoice(
         document_type="desconhecido",

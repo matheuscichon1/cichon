@@ -91,14 +91,19 @@ def find_text(root: etree._Element | None, *names: str) -> str | None:
 
 
 def parse_decimal(raw: str | None, default: Decimal | None = None) -> Decimal | None:
-    """Converte uma string numérica XML (ponto decimal) em Decimal."""
+    """Converte uma string numérica XML (ou moeda BR como 'R$ 1.234,56') em Decimal."""
     if raw is None:
         return default
-    normalized = raw.strip().replace(",", ".")
-    if not normalized:
+    cleaned = raw.strip().replace("R$", "").replace(" ", "")
+    if not cleaned:
         return default
+    if "," in cleaned and "." in cleaned:
+        # Formato brasileiro: 242.401,42 -> 242401.42
+        cleaned = cleaned.replace(".", "").replace(",", ".")
+    elif "," in cleaned:
+        cleaned = cleaned.replace(",", ".")
     try:
-        return Decimal(normalized)
+        return Decimal(cleaned)
     except InvalidOperation:
         return default
 

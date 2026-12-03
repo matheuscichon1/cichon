@@ -55,16 +55,16 @@ def validate_structure(root: etree._Element, invoice: ParsedInvoice) -> list[Val
                 code="DOCUMENTO_NAO_RECONHECIDO",
                 severity="critico",
                 category="estrutura",
-                message="O XML não corresponde a um layout reconhecido de NF-e, NFC-e ou NFS-e.",
+                message="O XML não corresponde a um layout reconhecido de NF-e ou NFS-e.",
                 location=root.tag,
-                suggestion="Envie um XML de NF-e/NFC-e (nfeProc/NFe) ou NFS-e (ABRASF/Nacional).",
+                suggestion="Envie um XML de NF-e (nfeProc/NFe) ou NFS-e (ABRASF/Nacional/SIGISS).",
             )
         )
         return issues
 
-    if invoice.document_type in ("nfe", "nfce"):
+    if invoice.document_type == "nfe":
         issues.extend(_validate_nfe_structure(root, invoice))
-    elif invoice.document_type == "nfse":
+    elif invoice.document_type in ("nfse", "nfse_nacional"):
         issues.extend(_validate_nfse_structure(root, invoice))
 
     return issues
@@ -82,7 +82,7 @@ def _validate_nfe_structure(root: etree._Element, invoice: ParsedInvoice) -> lis
                 category="estrutura",
                 message="Bloco obrigatório <infNFe> não encontrado.",
                 location="/",
-                suggestion="Verifique se o XML pertence a uma NF-e/NFC-e válida.",
+                suggestion="Verifique se o XML pertence a uma NF-e válida.",
             )
         )
         return issues
@@ -141,7 +141,7 @@ def _validate_nfe_structure(root: etree._Element, invoice: ParsedInvoice) -> lis
                 category="estrutura",
                 message="Nenhum item (<det>) encontrado na nota fiscal.",
                 location="infNFe/det",
-                suggestion="Uma NF-e/NFC-e deve conter ao menos um elemento <det>.",
+                suggestion="Uma NF-e deve conter ao menos um elemento <det>.",
             )
         )
 

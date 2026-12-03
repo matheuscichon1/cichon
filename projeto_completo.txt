@@ -1,0 +1,3370 @@
+==> app/__init__.py <==
+"""Pacote principal do revisor automático de notas fiscais."""
+
+==> app/main.py <==
+"""Aplicação FastAPI e servidor da interface Web do revisor de notas fiscais."""
+
+from pathlib import Path
+
+from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+
+from app.models import BatchReviewReport
+from app.samples import SAMPLES
+from app.validators import review_batch
+
+BASE_DIR = Path(__file__).resolve().parent
+WEB_DIR = BASE_DIR / "web"
+STATIC_DIR = WEB_DIR / "static"
+
+MAX_FILE_BYTES = 10 * 1024 * 1024  # 10 MB por arquivo
+
+app = FastAPI(
+    title="Revisor Automático de Notas Fiscais",
+    description="API e interface Web para revisão estrutural, fiscal e matemática de XMLs de NF-e, NFC-e e NFS-e.",
+    version="0.1.0",
+)
+
+app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
+
+@app.get("/", include_in_schema=False)
+def serve_index() -> FileResponse:
+    """Entrega a página principal da aplicação Web."""
+    return FileResponse(WEB_DIR / "index.html")
+
+
+@app.get("/health")
+def healthcheck() -> dict[str, str]:
+    """Verifica a disponibilidade do serviço."""
+    return {"status": "ok"}
+
+
+@app.post("/api/review", response_model=BatchReviewReport)
+async def review_uploaded_xmls(
+    files: list[UploadFile] = File(..., description="Um ou mais arquivos XML de NF-e, NFC-e ou NFS-e"),
+    xsd: UploadFile | None = File(default=None, description="Arquivo XSD opcional para validação de schema"),
+) -> BatchReviewReport:
+    """Recebe XMLs via upload multipart e retorna o relatório consolidado de revisão."""
+    if not files:
+        raise HTTPException(status_code=400, detail="Envie ao menos um arquivo XML.")
+
+    xsd_bytes: bytes | None = None
+    if xsd is not None and xsd.filename:
+        xsd_bytes = await xsd.read()
+        if len(xsd_bytes) > MAX_FILE_BYTES:
+            raise HTTPException(status_code=413, detail="Arquivo XSD excede o limite de 10 MB.")
+        if not xsd_bytes.strip():
+            xsd_bytes = None
+
+    loaded_files: list[tuple[str, bytes]] = []
+    for upload in files:
+        content = await upload.read()
+        if len(content) > MAX_FILE_BYTES:
+            raise HTTPException(
+                status_code=413,
+                detail=f"O arquivo '{upload.filename or 'sem_nome'}' excede o limite de 10 MB.",
+            )
+        loaded_files.append((upload.filename or "nota.xml", content))
+
+    return review_batch(loaded_files, xsd_bytes=xsd_bytes)
+
+
+@app.post("/api/review/sample/{sample_id}", response_model=BatchReviewReport)
+def review_sample(sample_id: str) -> BatchReviewReport:
+    """Executa a revisão usando um dos XMLs de exemplo embutidos."""
+    if sample_id == "todos":
+        batch = [(name, xml.encode("utf-8")) for name, xml in SAMPLES.values()]
+        return review_batch(batch)
+
+    sample = SAMPLES.get(sample_id)
+    if sample is None:
+        raise HTTPException(status_code=404, detail="Exemplo não encontrado.")
+
+    filename, xml = sample
+    return review_batch([(filename, xml.encode("utf-8"))])
+
+==> app/models.py <==
+"""Modelos de dados normalizados e de relatório de revisão fiscal."""
+
+from decimal import Decimal
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+Severity = Literal["critico", "alerta", "info"]
+DocumentType = Literal["nfe", "nfce", "nfse", "desconhecido"]
+ReviewStatus = Literal["aprovada", "aprovada_com_alertas", "reprovada"]
+IssueCategory = Literal["estrutura", "schema", "identificacao", "fiscal", "calculo"]
+
+
+class ValidationIssue(BaseModel):
+    """Representa uma inconsistência, erro ou alerta encontrado na nota."""
+
+    code: str
+    severity: Severity
+    category: IssueCategory
+    message: str
+    location: str
+    suggestion: str | None = None
+    expected: str | None = None
+    actual: str | None = None
+
+
+class PartyInfo(BaseModel):
+    """Dados resumidos de emitente/prestador ou destinatário/tomador."""
+
+    cnpj: str | None = None
+    cpf: str | None = None
+    name: str | None = None
+    uf: str | None = None
+    ie: str | None = None
+    im: str | None = None
+    crt: str | None = None
+
+
+class InvoiceItem(BaseModel):
+    """Item normalizado de NF-e ou NFC-e."""
+
+    number: int
+    code: str | None = None
+    description: str | None = None
+    ncm: str | None = None
+    cfop: str | None = None
+    cest: str | None = None
+    unit: str | None = None
+    quantity: Decimal | None = None
+    unit_value: Decimal | None = None
+    total_value: Decimal | None = None
+    discount: Decimal = Decimal("0.00")
+    freight: Decimal = Decimal("0.00")
+    insurance: Decimal = Decimal("0.00")
+    other_expenses: Decimal = Decimal("0.00")
+    icms_orig: str | None = None
+    icms_cst: str | None = None
+    icms_csosn: str | None = None
+    icms_bc: Decimal = Decimal("0.00")
+    icms_rate: Decimal | None = None
+    icms_value: Decimal = Decimal("0.00")
+    icms_st_value: Decimal = Decimal("0.00")
+    icms_deson_value: Decimal = Decimal("0.00")
+    ipi_cst: str | None = None
+    ipi_value: Decimal = Decimal("0.00")
+    ii_value: Decimal = Decimal("0.00")
+    pis_cst: str | None = None
+    pis_value: Decimal = Decimal("0.00")
+    cofins_cst: str | None = None
+    cofins_value: Decimal = Decimal("0.00")
+
+
+class NfseService(BaseModel):
+    """Valores e códigos fiscais de uma NFS-e."""
+
+    item_lista_servico: str | None = None
+    codigo_cnae: str | None = None
+    codigo_tributacao_municipio: str | None = None
+    discriminacao: str | None = None
+    valor_servicos: Decimal | None = None
+    valor_deducoes: Decimal = Decimal("0.00")
+    desconto_incondicionado: Decimal = Decimal("0.00")
+    desconto_condicionado: Decimal = Decimal("0.00")
+    valor_pis: Decimal = Decimal("0.00")
+    valor_cofins: Decimal = Decimal("0.00")
+    valor_inss: Decimal = Decimal("0.00")
+    valor_ir: Decimal = Decimal("0.00")
+    valor_csll: Decimal = Decimal("0.00")
+    outras_retencoes: Decimal = Decimal("0.00")
+    iss_retido: str | None = None
+    valor_iss: Decimal = Decimal("0.00")
+    valor_iss_retido: Decimal = Decimal("0.00")
+    aliquota: Decimal | None = None
+    base_calculo: Decimal | None = None
+    valor_liquido: Decimal | None = None
+
+
+class TaxTotals(BaseModel):
+    """Totalizadores informados no XML da nota."""
+
+    v_bc: Decimal = Decimal("0.00")
+    v_icms: Decimal = Decimal("0.00")
+    v_icms_deson: Decimal = Decimal("0.00")
+    v_st: Decimal = Decimal("0.00")
+    v_prod: Decimal = Decimal("0.00")
+    v_frete: Decimal = Decimal("0.00")
+    v_seg: Decimal = Decimal("0.00")
+    v_desc: Decimal = Decimal("0.00")
+    v_ii: Decimal = Decimal("0.00")
+    v_ipi: Decimal = Decimal("0.00")
+    v_pis: Decimal = Decimal("0.00")
+    v_cofins: Decimal = Decimal("0.00")
+    v_outro: Decimal = Decimal("0.00")
+    v_nf: Decimal = Decimal("0.00")
+    v_tot_trib: Decimal = Decimal("0.00")
+
+
+class ParsedInvoice(BaseModel):
+    """Representação normalizada de um XML de nota fiscal."""
+
+    document_type: DocumentType
+    filename: str
+    access_key: str | None = None
+    number: str | None = None
+    series: str | None = None
+    model: str | None = None
+    issue_date: str | None = None
+    operation_type: str | None = None
+    destination_id: str | None = None
+    final_consumer: str | None = None
+    environment: str | None = None
+    emitter: PartyInfo = Field(default_factory=PartyInfo)
+    recipient: PartyInfo = Field(default_factory=PartyInfo)
+    items: list[InvoiceItem] = Field(default_factory=list)
+    totals: TaxTotals = Field(default_factory=TaxTotals)
+    nfse_service: NfseService | None = None
+    has_protocol: bool = False
+    protocol_status: str | None = None
+    namespaces: list[str] = Field(default_factory=list)
+
+
+class InvoiceSummary(BaseModel):
+    """Resumo executivo da nota analisada para exibição e exportação."""
+
+    document_type: DocumentType
+    number: str | None = None
+    series: str | None = None
+    access_key: str | None = None
+    issue_date: str | None = None
+    emitter_name: str | None = None
+    emitter_document: str | None = None
+    recipient_name: str | None = None
+    recipient_document: str | None = None
+    items_count: int = 0
+    total_value: str | None = None
+    has_protocol: bool = False
+
+
+class ReviewReport(BaseModel):
+    """Resultado completo da revisão automática de um XML."""
+
+    filename: str
+    document_type: DocumentType
+    status: ReviewStatus
+    summary: InvoiceSummary
+    counts: dict[str, int]
+    issues: list[ValidationIssue]
+
+
+class BatchReviewReport(BaseModel):
+    """Resultado consolidado de revisão em lote."""
+
+    total_files: int
+    approved_count: int
+    warning_count: int
+    rejected_count: int
+    total_issues: int
+    reports: list[ReviewReport]
+
+==> app/samples.py <==
+"""XMLs de exemplo embutidos para demonstração e testes rápidos pela interface Web."""
+
+VALID_NFE_XML = """<?xml version="1.0" encoding="UTF-8"?>
+<nfeProc xmlns="http://www.portalfiscal.inf.br/nfe" versao="4.00">
+  <NFe>
+    <infNFe Id="NFe35261111222333000181550010000001231123456787" versao="4.00">
+      <ide>
+        <cUF>35</cUF>
+        <natOp>VENDA DE MERCADORIA</natOp>
+        <mod>55</mod>
+        <serie>1</serie>
+        <nNF>123</nNF>
+        <dhEmi>2026-11-30T10:00:00-03:00</dhEmi>
+        <tpNF>1</tpNF>
+        <idDest>1</idDest>
+        <tpAmb>1</tpAmb>
+        <indFinal>1</indFinal>
+      </ide>
+      <emit>
+        <CNPJ>11222333000181</CNPJ>
+        <xNome>EMPRESA EXEMPLO LTDA</xNome>
+        <enderEmit>
+          <UF>SP</UF>
+        </enderEmit>
+        <IE>110042490114</IE>
+        <CRT>3</CRT>
+      </emit>
+      <dest>
+        <CNPJ>45997418000153</CNPJ>
+        <xNome>CLIENTE MODELO S/A</xNome>
+        <enderDest>
+          <UF>SP</UF>
+        </enderDest>
+      </dest>
+      <det nItem="1">
+        <prod>
+          <cProd>PROD-001</cProd>
+          <xProd>TECLADO MECANICO USB</xProd>
+          <NCM>84716052</NCM>
+          <CFOP>5102</CFOP>
+          <uCom>UN</uCom>
+          <qCom>2.0000</qCom>
+          <vUnCom>150.0000</vUnCom>
+          <vProd>300.00</vProd>
+        </prod>
+        <imposto>
+          <ICMS>
+            <ICMS00>
+              <orig>0</orig>
+              <CST>00</CST>
+              <vBC>300.00</vBC>
+              <pICMS>18.00</pICMS>
+              <vICMS>54.00</vICMS>
+            </ICMS00>
+          </ICMS>
+          <PIS>
+            <PISAliq>
+              <CST>01</CST>
+              <vPIS>4.95</vPIS>
+            </PISAliq>
+          </PIS>
+          <COFINS>
+            <COFINSAliq>
+              <CST>01</CST>
+              <vCOFINS>22.80</vCOFINS>
+            </COFINSAliq>
+          </COFINS>
+        </imposto>
+      </det>
+      <total>
+        <ICMSTot>
+          <vBC>300.00</vBC>
+          <vICMS>54.00</vICMS>
+          <vICMSDeson>0.00</vICMSDeson>
+          <vST>0.00</vST>
+          <vProd>300.00</vProd>
+          <vFrete>0.00</vFrete>
+          <vSeg>0.00</vSeg>
+          <vDesc>0.00</vDesc>
+          <vII>0.00</vII>
+          <vIPI>0.00</vIPI>
+          <vPIS>4.95</vPIS>
+          <vCOFINS>22.80</vCOFINS>
+          <vOutro>0.00</vOutro>
+          <vNF>300.00</vNF>
+        </ICMSTot>
+      </total>
+    </infNFe>
+  </NFe>
+  <protNFe versao="4.00">
+    <infProt>
+      <chNFe>35261111222333000181550010000001231123456787</chNFe>
+      <cStat>100</cStat>
+    </infProt>
+  </protNFe>
+</nfeProc>
+"""
+
+NFE_WITH_ERRORS_XML = """<?xml version="1.0" encoding="UTF-8"?>
+<NFe xmlns="http://www.portalfiscal.inf.br/nfe">
+  <infNFe Id="NFe35261111222333000181550010000001231123456780" versao="4.00">
+    <ide>
+      <cUF>35</cUF>
+      <mod>55</mod>
+      <serie>1</serie>
+      <nNF>123</nNF>
+      <dhEmi>2026-11-30T10:00:00-03:00</dhEmi>
+      <tpNF>1</tpNF>
+      <idDest>1</idDest>
+      <tpAmb>2</tpAmb>
+    </ide>
+    <emit>
+      <CNPJ>11222333000181</CNPJ>
+      <xNome>EMPRESA EXEMPLO LTDA</xNome>
+      <enderEmit><UF>SP</UF></enderEmit>
+      <CRT>3</CRT>
+    </emit>
+    <dest>
+      <CNPJ>12345678000199</CNPJ>
+      <xNome>DESTINATARIO RJ</xNome>
+      <enderDest><UF>RJ</UF></enderDest>
+    </dest>
+    <det nItem="1">
+      <prod>
+        <cProd>PROD-002</cProd>
+        <xProd>MONITOR LED 24</xProd>
+        <NCM>8528</NCM>
+        <CFOP>5102</CFOP>
+        <uCom>UN</uCom>
+        <qCom>3.0000</qCom>
+        <vUnCom>500.0000</vUnCom>
+        <vProd>1400.00</vProd>
+      </prod>
+      <imposto>
+        <ICMS>
+          <ICMSSN102>
+            <orig>0</orig>
+            <CSOSN>102</CSOSN>
+          </ICMSSN102>
+        </ICMS>
+      </imposto>
+    </det>
+    <total>
+      <ICMSTot>
+        <vBC>0.00</vBC>
+        <vICMS>0.00</vICMS>
+        <vICMSDeson>0.00</vICMSDeson>
+        <vST>0.00</vST>
+        <vProd>1500.00</vProd>
+        <vFrete>0.00</vFrete>
+        <vSeg>0.00</vSeg>
+        <vDesc>50.00</vDesc>
+        <vII>0.00</vII>
+        <vIPI>0.00</vIPI>
+        <vPIS>0.00</vPIS>
+        <vCOFINS>0.00</vCOFINS>
+        <vOutro>0.00</vOutro>
+        <vNF>1500.00</vNF>
+      </ICMSTot>
+    </total>
+  </infNFe>
+</NFe>
+"""
+
+NFSE_WITH_ERRORS_XML = """<?xml version="1.0" encoding="UTF-8"?>
+<CompNfse xmlns="http://www.abrasf.org.br/nfse.xsd">
+  <Nfse>
+    <InfNfse>
+      <Numero>450</Numero>
+      <CodigoVerificacao>ABCD1234</CodigoVerificacao>
+      <DataEmissao>2026-11-30T11:00:00</DataEmissao>
+      <ValoresNfse>
+        <BaseCalculo>2000.00</BaseCalculo>
+        <Aliquota>5.00</Aliquota>
+        <ValorIss>80.00</ValorIss>
+        <ValorLiquidoNfse>1950.00</ValorLiquidoNfse>
+      </ValoresNfse>
+      <PrestadorServico>
+        <IdentificacaoPrestador>
+          <Cnpj>11222333000181</Cnpj>
+        </IdentificacaoPrestador>
+        <RazaoSocial>CONSULTORIA TECNICA LTDA</RazaoSocial>
+      </PrestadorServico>
+      <TomadorServico>
+        <IdentificacaoTomador>
+          <CpfCnpj><Cnpj>45997418000153</Cnpj></CpfCnpj>
+        </IdentificacaoTomador>
+        <RazaoSocial>CLIENTE TOMADOR LTDA</RazaoSocial>
+      </TomadorServico>
+      <Servico>
+        <Valores>
+          <ValorServicos>2000.00</ValorServicos>
+          <ValorIss>80.00</ValorIss>
+          <ValorIr>30.00</ValorIr>
+          <IssRetido>1</IssRetido>
+          <ValorIssRetido>80.00</ValorIssRetido>
+          <ValorLiquidoNfse>1950.00</ValorLiquidoNfse>
+        </Valores>
+        <ItemListaServico>01.07</ItemListaServico>
+        <Discriminacao>Suporte técnico e manutenção de sistemas</Discriminacao>
+      </Servico>
+    </InfNfse>
+  </Nfse>
+</CompNfse>
+"""
+
+SAMPLES: dict[str, tuple[str, str]] = {
+    "nfe_valida": ("nfe_valida_exemplo.xml", VALID_NFE_XML),
+    "nfe_erros": ("nfe_com_erros_exemplo.xml", NFE_WITH_ERRORS_XML),
+    "nfse_erros": ("nfse_com_erros_exemplo.xml", NFSE_WITH_ERRORS_XML),
+}
+
+==> app/parsers/detector.py <==
+"""Detecção automática do tipo de documento fiscal a partir da árvore XML."""
+
+from lxml import etree
+
+from app.models import DocumentType
+from app.parsers.xml_utils import find_descendant, find_text, local_name
+
+NFSE_MARKERS = {
+    "CompNfse",
+    "Nfse",
+    "InfNfse",
+    "NFSe",
+    "infNFSe",
+    "InfDeclaracaoPrestacaoServico",
+    "DeclaracaoPrestacaoServico",
+    "GerarNfseEnvio",
+    "EnviarLoteRpsEnvio",
+}
+
+
+def detect_document_type(root: etree._Element) -> DocumentType:
+    """Identifica se o XML é NF-e (mod 55), NFC-e (mod 65) ou NFS-e."""
+    root_name = local_name(root)
+
+    if root_name in {"nfeProc", "NFe"} or find_descendant(root, "infNFe") is not None:
+        ide = find_descendant(root, "ide")
+        model = find_text(ide, "mod")
+        if model == "65":
+            return "nfce"
+        return "nfe"
+
+    if root_name in NFSE_MARKERS or any(
+        find_descendant(root, marker) is not None for marker in NFSE_MARKERS
+    ):
+        return "nfse"
+
+    return "desconhecido"
+
+==> app/parsers/__init__.py <==
+"""Ponto de entrada dos parsers de XML fiscais."""
+
+from lxml import etree
+
+from app.models import ParsedInvoice
+from app.parsers.detector import detect_document_type
+from app.parsers.nfe import parse_nfe_xml
+from app.parsers.nfse import parse_nfse_xml
+from app.parsers.xml_utils import collect_namespaces, parse_xml_bytes
+
+
+def parse_invoice_xml(xml_bytes: bytes, filename: str) -> tuple[etree._Element, ParsedInvoice]:
+    """Faz o parse seguro de um XML e retorna a árvore bruta junto ao modelo normalizado."""
+    root = parse_xml_bytes(xml_bytes)
+    doc_type = detect_document_type(root)
+
+    if doc_type in ("nfe", "nfce"):
+        return root, parse_nfe_xml(root, filename, doc_type)
+    if doc_type == "nfse":
+        return root, parse_nfse_xml(root, filename)
+
+    return root, ParsedInvoice(
+        document_type="desconhecido",
+        filename=filename,
+        namespaces=collect_namespaces(root),
+    )
+
+==> app/parsers/nfe.py <==
+"""Parser normalizado para XML de NF-e (modelo 55) e NFC-e (modelo 65)."""
+
+from decimal import Decimal
+
+from lxml import etree
+
+from app.models import DocumentType, InvoiceItem, ParsedInvoice, PartyInfo, TaxTotals
+from app.parsers.xml_utils import (
+    collect_namespaces,
+    find_all_descendants,
+    find_decimal,
+    find_descendant,
+    find_direct_child,
+    find_text,
+)
+
+ZERO = Decimal("0.00")
+
+
+def _parse_party(element: etree._Element | None) -> PartyInfo:
+    if element is None:
+        return PartyInfo()
+    ender = find_descendant(element, "enderEmit", "enderDest")
+    return PartyInfo(
+        cnpj=find_text(element, "CNPJ"),
+        cpf=find_text(element, "CPF"),
+        name=find_text(element, "xNome"),
+        uf=find_text(ender, "UF") if ender is not None else find_text(element, "UF"),
+        ie=find_text(element, "IE"),
+        im=find_text(element, "IM"),
+        crt=find_text(element, "CRT"),
+    )
+
+
+def _extract_tax_block(imposto: etree._Element | None, *container_names: str) -> etree._Element | None:
+    if imposto is None:
+        return None
+    for name in container_names:
+        block = find_direct_child(imposto, name)
+        if block is not None:
+            return block
+    return None
+
+
+def _parse_item(det: etree._Element, fallback_index: int) -> InvoiceItem:
+    n_item_raw = det.attrib.get("nItem")
+    try:
+        item_num = int(n_item_raw) if n_item_raw is not None else fallback_index
+    except ValueError:
+        item_num = fallback_index
+
+    prod = find_direct_child(det, "prod")
+    imposto = find_direct_child(det, "imposto")
+
+    icms_container = _extract_tax_block(imposto, "ICMS")
+    icms_detail = next(iter(icms_container), None) if icms_container is not None else None
+    ipi_container = _extract_tax_block(imposto, "IPI")
+    ii_container = _extract_tax_block(imposto, "II")
+    pis_container = _extract_tax_block(imposto, "PIS")
+    cofins_container = _extract_tax_block(imposto, "COFINS")
+
+    return InvoiceItem(
+        number=item_num,
+        code=find_text(prod, "cProd"),
+        description=find_text(prod, "xProd"),
+        ncm=find_text(prod, "NCM"),
+        cfop=find_text(prod, "CFOP"),
+        cest=find_text(prod, "CEST"),
+        unit=find_text(prod, "uCom"),
+        quantity=find_decimal(prod, "qCom"),
+        unit_value=find_decimal(prod, "vUnCom"),
+        total_value=find_decimal(prod, "vProd"),
+        discount=find_decimal(prod, "vDesc", default=ZERO) or ZERO,
+        freight=find_decimal(prod, "vFrete", default=ZERO) or ZERO,
+        insurance=find_decimal(prod, "vSeg", default=ZERO) or ZERO,
+        other_expenses=find_decimal(prod, "vOutro", default=ZERO) or ZERO,
+        icms_orig=find_text(icms_detail, "orig"),
+        icms_cst=find_text(icms_detail, "CST"),
+        icms_csosn=find_text(icms_detail, "CSOSN"),
+        icms_bc=find_decimal(icms_detail, "vBC", default=ZERO) or ZERO,
+        icms_rate=find_decimal(icms_detail, "pICMS"),
+        icms_value=find_decimal(icms_detail, "vICMS", default=ZERO) or ZERO,
+        icms_st_value=find_decimal(icms_detail, "vICMSST", default=ZERO) or ZERO,
+        icms_deson_value=find_decimal(icms_detail, "vICMSDeson", default=ZERO) or ZERO,
+        ipi_cst=find_text(ipi_container, "CST"),
+        ipi_value=find_decimal(ipi_container, "vIPI", default=ZERO) or ZERO,
+        ii_value=find_decimal(ii_container, "vII", default=ZERO) or ZERO,
+        pis_cst=find_text(pis_container, "CST"),
+        pis_value=find_decimal(pis_container, "vPIS", default=ZERO) or ZERO,
+        cofins_cst=find_text(cofins_container, "CST"),
+        cofins_value=find_decimal(cofins_container, "vCOFINS", default=ZERO) or ZERO,
+    )
+
+
+def _parse_totals(icms_tot: etree._Element | None) -> TaxTotals:
+    if icms_tot is None:
+        return TaxTotals()
+    return TaxTotals(
+        v_bc=find_decimal(icms_tot, "vBC", default=ZERO) or ZERO,
+        v_icms=find_decimal(icms_tot, "vICMS", default=ZERO) or ZERO,
+        v_icms_deson=find_decimal(icms_tot, "vICMSDeson", default=ZERO) or ZERO,
+        v_st=find_decimal(icms_tot, "vST", default=ZERO) or ZERO,
+        v_prod=find_decimal(icms_tot, "vProd", default=ZERO) or ZERO,
+        v_frete=find_decimal(icms_tot, "vFrete", default=ZERO) or ZERO,
+        v_seg=find_decimal(icms_tot, "vSeg", default=ZERO) or ZERO,
+        v_desc=find_decimal(icms_tot, "vDesc", default=ZERO) or ZERO,
+        v_ii=find_decimal(icms_tot, "vII", default=ZERO) or ZERO,
+        v_ipi=find_decimal(icms_tot, "vIPI", default=ZERO) or ZERO,
+        v_pis=find_decimal(icms_tot, "vPIS", default=ZERO) or ZERO,
+        v_cofins=find_decimal(icms_tot, "vCOFINS", default=ZERO) or ZERO,
+        v_outro=find_decimal(icms_tot, "vOutro", default=ZERO) or ZERO,
+        v_nf=find_decimal(icms_tot, "vNF", default=ZERO) or ZERO,
+        v_tot_trib=find_decimal(icms_tot, "vTotTrib", default=ZERO) or ZERO,
+    )
+
+
+def parse_nfe_xml(
+    root: etree._Element,
+    filename: str,
+    doc_type: DocumentType,
+) -> ParsedInvoice:
+    """Extrai os campos normalizados de um XML de NF-e ou NFC-e."""
+    inf_nfe = find_descendant(root, "infNFe")
+    ide = find_direct_child(inf_nfe, "ide")
+    emit = find_direct_child(inf_nfe, "emit")
+    dest = find_direct_child(inf_nfe, "dest")
+    total = find_direct_child(inf_nfe, "total")
+    icms_tot = find_direct_child(total, "ICMSTot")
+    prot_nfe = find_descendant(root, "protNFe")
+    inf_prot = find_direct_child(prot_nfe, "infProt")
+
+    raw_id = inf_nfe.attrib.get("Id") if inf_nfe is not None else None
+    access_key = None
+    if raw_id:
+        access_key = raw_id[3:] if raw_id.startswith("NFe") else raw_id
+    elif inf_prot is not None:
+        access_key = find_text(inf_prot, "chNFe")
+
+    items = [
+        _parse_item(det, idx)
+        for idx, det in enumerate(find_all_descendants(inf_nfe, "det"), start=1)
+    ]
+
+    return ParsedInvoice(
+        document_type=doc_type,
+        filename=filename,
+        access_key=access_key,
+        number=find_text(ide, "nNF"),
+        series=find_text(ide, "serie"),
+        model=find_text(ide, "mod"),
+        issue_date=find_text(ide, "dhEmi", "dEmi"),
+        operation_type=find_text(ide, "tpNF"),
+        destination_id=find_text(ide, "idDest"),
+        final_consumer=find_text(ide, "indFinal"),
+        environment=find_text(ide, "tpAmb"),
+        emitter=_parse_party(emit),
+        recipient=_parse_party(dest),
+        items=items,
+        totals=_parse_totals(icms_tot),
+        has_protocol=inf_prot is not None,
+        protocol_status=find_text(inf_prot, "cStat"),
+        namespaces=collect_namespaces(root),
+    )
+
+==> app/parsers/nfse.py <==
+"""Parser normalizado para XML de NFS-e (padrões ABRASF v1/v2 e Nacional)."""
+
+from decimal import Decimal
+
+from lxml import etree
+
+from app.models import NfseService, ParsedInvoice, PartyInfo, TaxTotals
+from app.parsers.xml_utils import (
+    collect_namespaces,
+    find_decimal,
+    find_descendant,
+    find_text,
+)
+
+ZERO = Decimal("0.00")
+
+
+def _parse_nfse_party(element: etree._Element | None) -> PartyInfo:
+    if element is None:
+        return PartyInfo()
+    return PartyInfo(
+        cnpj=find_text(element, "Cnpj", "CNPJ"),
+        cpf=find_text(element, "Cpf", "CPF"),
+        name=find_text(element, "RazaoSocial", "NomeFantasia", "xNome"),
+        uf=find_text(element, "Uf", "UF"),
+        im=find_text(element, "InscricaoMunicipal", "IM"),
+    )
+
+
+def parse_nfse_xml(root: etree._Element, filename: str) -> ParsedInvoice:
+    """Extrai os campos normalizados de um XML de NFS-e."""
+    inf_nfse = find_descendant(root, "InfNfse", "infNFSe")
+    prestador = find_descendant(root, "PrestadorServico", "Prestador", "emit")
+    tomador = find_descendant(root, "TomadorServico", "Tomador", "toma")
+    servico = find_descendant(root, "Servico", "serv")
+    valores = find_descendant(servico, "Valores")
+    if valores is None:
+        valores = find_descendant(root, "Valores", "valores", "vServPrest")
+    valores_nfse = find_descendant(root, "ValoresNfse")
+
+    v_servicos = find_decimal(valores, "ValorServicos", "vServ")
+    if v_servicos is None:
+        v_servicos = find_decimal(root, "ValorServicos", "vServ")
+    v_deducoes = find_decimal(valores, "ValorDeducoes", default=ZERO) or ZERO
+    desc_incond = find_decimal(valores, "DescontoIncondicionado", "vDescIncond", default=ZERO) or ZERO
+    desc_cond = find_decimal(valores, "DescontoCondicionado", "vDescCond", default=ZERO) or ZERO
+    v_pis = find_decimal(valores, "ValorPis", "vPIS", default=ZERO) or ZERO
+    v_cofins = find_decimal(valores, "ValorCofins", "vCOFINS", default=ZERO) or ZERO
+    v_inss = find_decimal(valores, "ValorInss", "vINSS", default=ZERO) or ZERO
+    v_ir = find_decimal(valores, "ValorIr", "vIRRF", default=ZERO) or ZERO
+    v_csll = find_decimal(valores, "ValorCsll", "vCSLL", default=ZERO) or ZERO
+    outras_ret = find_decimal(valores, "OutrasRetencoes", default=ZERO) or ZERO
+    v_iss = (
+        find_decimal(valores_nfse, "ValorIss")
+        or find_decimal(valores, "ValorIss", "vISS", default=ZERO)
+        or ZERO
+    )
+    v_iss_retido = find_decimal(valores, "ValorIssRetido", "vISSRetido", default=ZERO) or ZERO
+    aliquota = find_decimal(valores_nfse, "Aliquota") or find_decimal(valores, "Aliquota", "pAliq")
+    base_calculo = find_decimal(valores_nfse, "BaseCalculo") or find_decimal(valores, "BaseCalculo", "vBC")
+    v_liquido = (
+        find_decimal(valores_nfse, "ValorLiquidoNfse")
+        or find_decimal(valores, "ValorLiquidoNfse", "vLiq")
+        or find_decimal(root, "ValorLiquidoNfse", "vLiq")
+    )
+
+    service = NfseService(
+        item_lista_servico=find_text(servico, "ItemListaServico", "cTribNac"),
+        codigo_cnae=find_text(servico, "CodigoCnae"),
+        codigo_tributacao_municipio=find_text(servico, "CodigoTributacaoMunicipio", "cTribMun"),
+        discriminacao=find_text(servico, "Discriminacao", "xDescServ"),
+        valor_servicos=v_servicos,
+        valor_deducoes=v_deducoes,
+        desconto_incondicionado=desc_incond,
+        desconto_condicionado=desc_cond,
+        valor_pis=v_pis,
+        valor_cofins=v_cofins,
+        valor_inss=v_inss,
+        valor_ir=v_ir,
+        valor_csll=v_csll,
+        outras_retencoes=outras_ret,
+        iss_retido=find_text(servico, "IssRetido", "tpRetISSQN") or find_text(valores, "IssRetido"),
+        valor_iss=v_iss,
+        valor_iss_retido=v_iss_retido,
+        aliquota=aliquota,
+        base_calculo=base_calculo,
+        valor_liquido=v_liquido,
+    )
+
+    number = find_text(inf_nfse, "Numero", "nNFSe") or find_text(root, "Numero", "nNFSe")
+    rps = find_descendant(root, "IdentificacaoRps")
+    series = find_text(rps, "Serie") or find_text(root, "serie")
+    access_key = find_text(inf_nfse, "CodigoVerificacao") or (
+        inf_nfse.attrib.get("Id") if inf_nfse is not None else None
+    )
+
+    total_display = v_liquido if v_liquido is not None else (v_servicos or ZERO)
+    return ParsedInvoice(
+        document_type="nfse",
+        filename=filename,
+        access_key=access_key,
+        number=number,
+        series=series,
+        issue_date=find_text(inf_nfse, "DataEmissao", "dhProc") or find_text(root, "DataEmissao", "dhEmi"),
+        emitter=_parse_nfse_party(prestador),
+        recipient=_parse_nfse_party(tomador),
+        totals=TaxTotals(
+            v_prod=v_servicos or ZERO,
+            v_desc=desc_incond + desc_cond,
+            v_pis=v_pis,
+            v_cofins=v_cofins,
+            v_nf=total_display,
+        ),
+        nfse_service=service,
+        has_protocol=bool(find_text(inf_nfse, "CodigoVerificacao")),
+        namespaces=collect_namespaces(root),
+    )
+
+==> app/parsers/xml_utils.py <==
+"""Utilitários seguros de leitura e navegação de XML sem dependência rígida de namespace."""
+
+from decimal import Decimal, InvalidOperation
+from typing import Iterable
+
+from lxml import etree
+
+SAFE_XML_PARSER = etree.XMLParser(
+    resolve_entities=False,
+    no_network=True,
+    dtd_validation=False,
+    load_dtd=False,
+    recover=False,
+    huge_tree=False,
+)
+
+
+def parse_xml_bytes(xml_bytes: bytes) -> etree._Element:
+    """Faz o parse seguro de bytes XML, lançando XMLSyntaxError em caso de falha."""
+    return etree.fromstring(xml_bytes, parser=SAFE_XML_PARSER)
+
+
+def local_name(element: etree._Element) -> str:
+    """Retorna o nome local da tag XML sem o prefixo de namespace."""
+    tag = element.tag
+    if not isinstance(tag, str):
+        return ""
+    if "}" in tag:
+        return tag.split("}", 1)[1]
+    return tag
+
+
+def find_direct_child(parent: etree._Element | None, name: str) -> etree._Element | None:
+    """Busca o primeiro filho direto cujo nome local corresponda a `name`."""
+    if parent is None:
+        return None
+    for child in parent:
+        if isinstance(child.tag, str) and local_name(child) == name:
+            return child
+    return None
+
+
+def find_descendant(root: etree._Element | None, *names: str) -> etree._Element | None:
+    """Busca o primeiro descendente em profundidade que corresponda a qualquer um dos nomes."""
+    if root is None:
+        return None
+    target = set(names)
+    for elem in root.iter():
+        if isinstance(elem.tag, str) and local_name(elem) in target:
+            return elem
+    return None
+
+
+def find_all_descendants(root: etree._Element | None, name: str) -> list[etree._Element]:
+    """Lista todos os descendentes cujo nome local seja igual a `name`."""
+    if root is None:
+        return []
+    return [
+        elem
+        for elem in root.iter()
+        if isinstance(elem.tag, str) and local_name(elem) == name
+    ]
+
+
+def find_path(root: etree._Element | None, path: Iterable[str]) -> etree._Element | None:
+    """Navega por uma sequência de filhos diretos ignorando namespaces."""
+    current = root
+    for segment in path:
+        current = find_direct_child(current, segment)
+        if current is None:
+            return None
+    return current
+
+
+def element_text(element: etree._Element | None) -> str | None:
+    """Retorna o texto limpo de um elemento ou None se vazio."""
+    if element is None or element.text is None:
+        return None
+    value = element.text.strip()
+    return value if value else None
+
+
+def find_text(root: etree._Element | None, *names: str) -> str | None:
+    """Retorna o texto do primeiro descendente encontrado entre os nomes informados."""
+    for name in names:
+        found = find_descendant(root, name)
+        text = element_text(found)
+        if text is not None:
+            return text
+    return None
+
+
+def parse_decimal(raw: str | None, default: Decimal | None = None) -> Decimal | None:
+    """Converte uma string numérica XML (ponto decimal) em Decimal."""
+    if raw is None:
+        return default
+    normalized = raw.strip().replace(",", ".")
+    if not normalized:
+        return default
+    try:
+        return Decimal(normalized)
+    except InvalidOperation:
+        return default
+
+
+def find_decimal(
+    root: etree._Element | None,
+    *names: str,
+    default: Decimal | None = None,
+) -> Decimal | None:
+    """Busca o texto do primeiro descendente válido e converte para Decimal."""
+    raw = find_text(root, *names)
+    return parse_decimal(raw, default=default)
+
+
+def collect_namespaces(root: etree._Element) -> list[str]:
+    """Coleta os namespaces declarados na raiz do documento."""
+    return sorted({ns for ns in root.nsmap.values() if ns})
+
+==> app/validators/common.py <==
+"""Constantes fiscais e funções utilitárias de validação matemática e cadastral."""
+
+from decimal import Decimal, ROUND_HALF_UP
+import re
+
+UF_IBGE_CODES: dict[str, str] = {
+    "11": "RO", "12": "AC", "13": "AM", "14": "RR", "15": "PA", "16": "AP", "17": "TO",
+    "21": "MA", "22": "PI", "23": "CE", "24": "RN", "25": "PB", "26": "PE", "27": "AL",
+    "28": "SE", "29": "BA", "31": "MG", "32": "ES", "33": "RJ", "35": "SP", "41": "PR",
+    "42": "SC", "43": "RS", "50": "MS", "51": "MT", "52": "GO", "53": "DF",
+}
+
+VALID_UFS = set(UF_IBGE_CODES.values()) | {"EX"}
+
+VALID_ICMS_CST = {"00", "10", "20", "30", "40", "41", "50", "51", "60", "70", "90"}
+VALID_ICMS_CSOSN = {"101", "102", "103", "201", "202", "203", "300", "400", "500", "900"}
+VALID_ORIG = {"0", "1", "2", "3", "4", "5", "6", "7", "8"}
+VALID_PIS_COFINS_CST = {
+    "01", "02", "03", "04", "05", "06", "07", "08", "09",
+    "49", "50", "51", "52", "53", "54", "55", "56", "60",
+    "61", "62", "63", "64", "65", "66", "67", "70", "71",
+    "72", "73", "74", "75", "98", "99",
+}
+VALID_IPI_CST = {"00", "01", "02", "03", "04", "05", "49", "50", "51", "52", "53", "54", "55", "99"}
+
+DEFAULT_TOLERANCE = Decimal("0.02")
+
+
+def digits_only(value: str | None) -> str:
+    """Remove caracteres não numéricos de uma string."""
+    if not value:
+        return ""
+    return re.sub(r"\D", "", value)
+
+
+def quantize_money(value: Decimal) -> Decimal:
+    """Arredonda um Decimal para 2 casas decimais (padrão fiscal)."""
+    return value.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
+def values_differ(
+    actual: Decimal,
+    expected: Decimal,
+    tolerance: Decimal = DEFAULT_TOLERANCE,
+) -> bool:
+    """Verifica se a diferença absoluta ultrapassa a tolerância permitida."""
+    return abs(actual - expected) > tolerance
+
+
+def format_money(value: Decimal) -> str:
+    """Formata um valor Decimal com 2 casas para exibição em mensagens."""
+    return f"{quantize_money(value):.2f}"
+
+
+def is_valid_cpf(cpf: str | None) -> bool:
+    """Valida dígitos verificadores de CPF."""
+    nums = digits_only(cpf)
+    if len(nums) != 11 or len(set(nums)) == 1:
+        return False
+
+    for limit in (9, 10):
+        total = sum(int(nums[i]) * (limit + 1 - i) for i in range(limit))
+        digit = (total * 10) % 11
+        digit = 0 if digit == 10 else digit
+        if digit != int(nums[limit]):
+            return False
+    return True
+
+
+def is_valid_cnpj(cnpj: str | None) -> bool:
+    """Valida dígitos verificadores de CNPJ (14 dígitos)."""
+    nums = digits_only(cnpj)
+    if len(nums) != 14 or len(set(nums)) == 1:
+        return False
+
+    weights_1 = [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2]
+    weights_2 = [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2]
+
+    for pos, weights in ((12, weights_1), (13, weights_2)):
+        rem = sum(int(nums[i]) * weights[i] for i in range(pos)) % 11
+        expected = 0 if rem < 2 else 11 - rem
+        if expected != int(nums[pos]):
+            return False
+    return True
+
+
+def calculate_nfe_key_dv(key_43: str) -> str:
+    """Calcula o dígito verificador (módulo 11) dos 43 primeiros dígitos da chave NF-e."""
+    weight = 2
+    total = 0
+    for ch in reversed(key_43):
+        total += int(ch) * weight
+        weight = 2 if weight == 9 else weight + 1
+    rem = total % 11
+    dv = 0 if rem < 2 else 11 - rem
+    return str(dv)
+
+==> app/validators/engine.py <==
+"""Motor de orquestração da revisão automática de XMLs fiscais."""
+
+from lxml import etree
+
+from app.models import (
+    BatchReviewReport,
+    InvoiceSummary,
+    ParsedInvoice,
+    ReviewReport,
+    ReviewStatus,
+    ValidationIssue,
+)
+from app.parsers import parse_invoice_xml
+from app.validators.common import format_money
+from app.validators.nfe_rules import validate_nfe
+from app.validators.nfse_rules import validate_nfse
+from app.validators.structure import validate_structure, validate_xsd
+
+
+def _determine_status(counts: dict[str, int]) -> ReviewStatus:
+    if counts["critico"] > 0:
+        return "reprovada"
+    if counts["alerta"] > 0:
+        return "aprovada_com_alertas"
+    return "aprovada"
+
+
+def _build_summary(invoice: ParsedInvoice) -> InvoiceSummary:
+    emitter_doc = invoice.emitter.cnpj or invoice.emitter.cpf
+    recipient_doc = invoice.recipient.cnpj or invoice.recipient.cpf
+    return InvoiceSummary(
+        document_type=invoice.document_type,
+        number=invoice.number,
+        series=invoice.series,
+        access_key=invoice.access_key,
+        issue_date=invoice.issue_date,
+        emitter_name=invoice.emitter.name,
+        emitter_document=emitter_doc,
+        recipient_name=invoice.recipient.name,
+        recipient_document=recipient_doc,
+        items_count=len(invoice.items) if invoice.document_type != "nfse" else (1 if invoice.nfse_service else 0),
+        total_value=format_money(invoice.totals.v_nf),
+        has_protocol=invoice.has_protocol,
+    )
+
+
+def review_invoice_xml(
+    xml_bytes: bytes,
+    filename: str = "nota.xml",
+    xsd_bytes: bytes | None = None,
+) -> ReviewReport:
+    """Executa o fluxo completo de parse + validações e retorna o relatório da nota."""
+    try:
+        root, invoice = parse_invoice_xml(xml_bytes, filename=filename)
+    except etree.XMLSyntaxError as exc:
+        issue = ValidationIssue(
+            code="XML_SINTAXE_INVALIDA",
+            severity="critico",
+            category="estrutura",
+            message=f"XML malformado ou inválido: {exc}",
+            location="documento",
+            suggestion="Verifique se o arquivo é um XML válido e não está truncado ou corrompido.",
+        )
+        return ReviewReport(
+            filename=filename,
+            document_type="desconhecido",
+            status="reprovada",
+            summary=InvoiceSummary(document_type="desconhecido"),
+            counts={"critico": 1, "alerta": 0, "info": 0},
+            issues=[issue],
+        )
+
+    issues: list[ValidationIssue] = []
+    issues.extend(validate_structure(root, invoice))
+
+    if xsd_bytes is not None:
+        issues.extend(validate_xsd(root, xsd_bytes))
+
+    if invoice.document_type in ("nfe", "nfce"):
+        issues.extend(validate_nfe(invoice))
+    elif invoice.document_type == "nfse":
+        issues.extend(validate_nfse(invoice))
+
+    counts = {
+        "critico": sum(1 for i in issues if i.severity == "critico"),
+        "alerta": sum(1 for i in issues if i.severity == "alerta"),
+        "info": sum(1 for i in issues if i.severity == "info"),
+    }
+
+    return ReviewReport(
+        filename=filename,
+        document_type=invoice.document_type,
+        status=_determine_status(counts),
+        summary=_build_summary(invoice),
+        counts=counts,
+        issues=issues,
+    )
+
+
+def review_batch(
+    files: list[tuple[str, bytes]],
+    xsd_bytes: bytes | None = None,
+) -> BatchReviewReport:
+    """Revisa múltiplos arquivos XML e consolida os resultados."""
+    reports = [
+        review_invoice_xml(xml_bytes=content, filename=name, xsd_bytes=xsd_bytes)
+        for name, content in files
+    ]
+    return BatchReviewReport(
+        total_files=len(reports),
+        approved_count=sum(1 for r in reports if r.status == "aprovada"),
+        warning_count=sum(1 for r in reports if r.status == "aprovada_com_alertas"),
+        rejected_count=sum(1 for r in reports if r.status == "reprovada"),
+        total_issues=sum(len(r.issues) for r in reports),
+        reports=reports,
+    )
+
+==> app/validators/__init__.py <==
+"""Módulo de validação fiscal, estrutural e matemática."""
+
+from app.validators.engine import review_batch, review_invoice_xml
+
+__all__ = ["review_batch", "review_invoice_xml"]
+
+==> app/validators/nfe_rules.py <==
+"""Validadores fiscais, cadastrais e matemáticos para NF-e (55) e NFC-e (65)."""
+
+from decimal import Decimal
+import re
+
+from app.models import InvoiceItem, ParsedInvoice, PartyInfo, ValidationIssue
+from app.validators.common import (
+    UF_IBGE_CODES,
+    VALID_ICMS_CSOSN,
+    VALID_ICMS_CST,
+    VALID_IPI_CST,
+    VALID_ORIG,
+    VALID_PIS_COFINS_CST,
+    VALID_UFS,
+    calculate_nfe_key_dv,
+    digits_only,
+    format_money,
+    is_valid_cnpj,
+    is_valid_cpf,
+    quantize_money,
+    values_differ,
+)
+
+ZERO = Decimal("0.00")
+
+
+def validate_nfe(invoice: ParsedInvoice) -> list[ValidationIssue]:
+    """Executa o conjunto completo de validações de NF-e e NFC-e."""
+    issues: list[ValidationIssue] = []
+    issues.extend(_validate_identification_and_key(invoice))
+    issues.extend(_validate_party(invoice.emitter, role="emitente", location="infNFe/emit", required=True))
+    issues.extend(
+        _validate_party(
+            invoice.recipient,
+            role="destinatário",
+            location="infNFe/dest",
+            required=(invoice.document_type == "nfe"),
+        )
+    )
+    for item in invoice.items:
+        issues.extend(_validate_item(item, invoice))
+    issues.extend(_validate_totals(invoice))
+    return issues
+
+
+def _validate_identification_and_key(invoice: ParsedInvoice) -> list[ValidationIssue]:
+    issues: list[ValidationIssue] = []
+
+    if invoice.environment == "2":
+        issues.append(
+            ValidationIssue(
+                code="NFE_AMBIENTE_HOMOLOGACAO",
+                severity="info",
+                category="identificacao",
+                message="Nota emitida em ambiente de homologação (tpAmb = 2), sem validade jurídica.",
+                location="infNFe/ide/tpAmb",
+            )
+        )
+
+    if not invoice.number:
+        issues.append(
+            ValidationIssue(
+                code="NFE_NUMERO_AUSENTE",
+                severity="critico",
+                category="identificacao",
+                message="Número da nota fiscal (<nNF>) não informado.",
+                location="infNFe/ide/nNF",
+                suggestion="Informe o número da nota em <ide><nNF>.",
+            )
+        )
+
+    key = invoice.access_key
+    if not key:
+        issues.append(
+            ValidationIssue(
+                code="NFE_CHAVE_AUSENTE",
+                severity="critico",
+                category="identificacao",
+                message="Chave de acesso da NF-e não encontrada (atributo Id em <infNFe> ou <chNFe>).",
+                location="infNFe[@Id]",
+                suggestion="Inclua Id=\"NFe<44_digitos>\" no elemento <infNFe>.",
+            )
+        )
+        return issues
+
+    if not re.fullmatch(r"\d{44}", key):
+        issues.append(
+            ValidationIssue(
+                code="NFE_CHAVE_FORMATO_INVALIDO",
+                severity="critico",
+                category="identificacao",
+                message=f"Chave de acesso inválida: esperado 44 dígitos numéricos, encontrado '{key}' ({len(key)} caracteres).",
+                location="infNFe[@Id]",
+                expected="44 dígitos numéricos",
+                actual=key,
+                suggestion="Corrija a chave de acesso para exatamente 44 dígitos numéricos.",
+            )
+        )
+        return issues
+
+    expected_dv = calculate_nfe_key_dv(key[:43])
+    if key[43] != expected_dv:
+        issues.append(
+            ValidationIssue(
+                code="NFE_CHAVE_DV_INVALIDO",
+                severity="critico",
+                category="identificacao",
+                message=f"Dígito verificador da chave de acesso inválido: esperado '{expected_dv}', encontrado '{key[43]}'.",
+                location="infNFe[@Id]",
+                expected=expected_dv,
+                actual=key[43],
+                suggestion="Recalcule o dígito verificador (módulo 11) da chave de acesso.",
+            )
+        )
+
+    # Consistência entre os segmentos da chave e os campos de <ide>/<emit>
+    c_uf = key[0:2]
+    if c_uf not in UF_IBGE_CODES:
+        issues.append(
+            ValidationIssue(
+                code="NFE_CHAVE_UF_INVALIDA",
+                severity="critico",
+                category="identificacao",
+                message=f"Código de UF '{c_uf}' na chave de acesso não corresponde a uma UF válida do IBGE.",
+                location="infNFe[@Id]",
+                actual=c_uf,
+            )
+        )
+    elif invoice.emitter.uf and UF_IBGE_CODES[c_uf] != invoice.emitter.uf.upper():
+        issues.append(
+            ValidationIssue(
+                code="NFE_CHAVE_DIVERGE_UF",
+                severity="critico",
+                category="identificacao",
+                message=(
+                    f"UF da chave de acesso ({UF_IBGE_CODES[c_uf]}) diverge da UF do emitente "
+                    f"({invoice.emitter.uf})."
+                ),
+                location="infNFe[@Id]",
+                expected=UF_IBGE_CODES[c_uf],
+                actual=invoice.emitter.uf,
+            )
+        )
+
+    emit_cnpj = digits_only(invoice.emitter.cnpj)
+    if emit_cnpj and key[6:20] != emit_cnpj.zfill(14):
+        issues.append(
+            ValidationIssue(
+                code="NFE_CHAVE_DIVERGE_CNPJ",
+                severity="critico",
+                category="identificacao",
+                message="CNPJ embutido na chave de acesso diverge do CNPJ do emitente (<emit><CNPJ>).",
+                location="infNFe[@Id]",
+                expected=emit_cnpj.zfill(14),
+                actual=key[6:20],
+                suggestion="Verifique se a chave de acesso pertence realmente a este emitente.",
+            )
+        )
+
+    if invoice.model and key[20:22] != invoice.model.zfill(2):
+        issues.append(
+            ValidationIssue(
+                code="NFE_CHAVE_DIVERGE_MODELO",
+                severity="critico",
+                category="identificacao",
+                message=f"Modelo na chave ({key[20:22]}) diverge de <ide><mod> ({invoice.model}).",
+                location="infNFe/ide/mod",
+                expected=key[20:22],
+                actual=invoice.model,
+            )
+        )
+
+    if invoice.series and key[22:25] != invoice.series.zfill(3):
+        issues.append(
+            ValidationIssue(
+                code="NFE_CHAVE_DIVERGE_SERIE",
+                severity="critico",
+                category="identificacao",
+                message=f"Série na chave ({key[22:25]}) diverge de <ide><serie> ({invoice.series}).",
+                location="infNFe/ide/serie",
+                expected=key[22:25],
+                actual=invoice.series.zfill(3),
+            )
+        )
+
+    if invoice.number and key[25:34] != invoice.number.zfill(9):
+        issues.append(
+            ValidationIssue(
+                code="NFE_CHAVE_DIVERGE_NUMERO",
+                severity="critico",
+                category="identificacao",
+                message=f"Número na chave ({key[25:34]}) diverge de <ide><nNF> ({invoice.number}).",
+                location="infNFe/ide/nNF",
+                expected=key[25:34],
+                actual=invoice.number.zfill(9),
+            )
+        )
+
+    return issues
+
+
+def _validate_party(
+    party: PartyInfo,
+    role: str,
+    location: str,
+    required: bool,
+) -> list[ValidationIssue]:
+    issues: list[ValidationIssue] = []
+
+    if party.cnpj:
+        if not is_valid_cnpj(party.cnpj):
+            issues.append(
+                ValidationIssue(
+                    code=f"CNPJ_{role.upper()}_INVALIDO",
+                    severity="critico",
+                    category="identificacao",
+                    message=f"CNPJ do {role} inválido: '{party.cnpj}'.",
+                    location=f"{location}/CNPJ",
+                    actual=party.cnpj,
+                    suggestion=f"Corrija os dígitos do CNPJ do {role}.",
+                )
+            )
+    elif party.cpf:
+        if not is_valid_cpf(party.cpf):
+            issues.append(
+                ValidationIssue(
+                    code=f"CPF_{role.upper()}_INVALIDO",
+                    severity="critico",
+                    category="identificacao",
+                    message=f"CPF do {role} inválido: '{party.cpf}'.",
+                    location=f"{location}/CPF",
+                    actual=party.cpf,
+                    suggestion=f"Corrija os dígitos do CPF do {role}.",
+                )
+            )
+    elif required:
+        issues.append(
+            ValidationIssue(
+                code=f"DOC_{role.upper()}_AUSENTE",
+                severity="critico",
+                category="identificacao",
+                message=f"CNPJ ou CPF do {role} não informado.",
+                location=location,
+                suggestion=f"Informe <CNPJ> ou <CPF> dentro de <{location.split('/')[-1]}>.",
+            )
+        )
+
+    if party.uf and party.uf.upper() not in VALID_UFS:
+        issues.append(
+            ValidationIssue(
+                code=f"UF_{role.upper()}_INVALIDA",
+                severity="critico",
+                category="identificacao",
+                message=f"UF do {role} inválida: '{party.uf}'.",
+                location=f"{location}/UF",
+                actual=party.uf,
+            )
+        )
+
+    return issues
+
+
+def _validate_item(item: InvoiceItem, invoice: ParsedInvoice) -> list[ValidationIssue]:
+    issues: list[ValidationIssue] = []
+    loc = f"infNFe/det[@nItem='{item.number}']"
+
+    # NCM
+    if not item.ncm:
+        issues.append(
+            ValidationIssue(
+                code="ITEM_NCM_AUSENTE",
+                severity="critico",
+                category="fiscal",
+                message=f"Item {item.number} ({item.description or 'sem descrição'}) sem código NCM.",
+                location=f"{loc}/prod/NCM",
+                suggestion="Informe o código NCM com 8 dígitos (ou '00' quando aplicável a serviço).",
+            )
+        )
+    elif not re.fullmatch(r"(\d{8}|00)", item.ncm):
+        issues.append(
+            ValidationIssue(
+                code="ITEM_NCM_FORMATO_INVALIDO",
+                severity="critico",
+                category="fiscal",
+                message=f"Item {item.number}: NCM '{item.ncm}' em formato inválido (esperado 8 dígitos numéricos).",
+                location=f"{loc}/prod/NCM",
+                expected="8 dígitos numéricos",
+                actual=item.ncm,
+                suggestion="Consulte a tabela TIPI/NCM vigente e informe os 8 dígitos sem pontuação.",
+            )
+        )
+    elif item.ncm == "00000000":
+        issues.append(
+            ValidationIssue(
+                code="ITEM_NCM_GENERICO",
+                severity="alerta",
+                category="fiscal",
+                message=f"Item {item.number} utiliza NCM genérico '00000000'.",
+                location=f"{loc}/prod/NCM",
+                suggestion="Verifique se há um NCM específico aplicável ao produto.",
+            )
+        )
+
+    # CFOP
+    issues.extend(_validate_item_cfop(item, invoice, loc))
+
+    # ICMS / CRT / CST / CSOSN
+    issues.extend(_validate_item_icms(item, invoice, loc))
+
+    # PIS / COFINS / IPI CSTs
+    for tax_name, cst, valid_set in (
+        ("PIS", item.pis_cst, VALID_PIS_COFINS_CST),
+        ("COFINS", item.cofins_cst, VALID_PIS_COFINS_CST),
+        ("IPI", item.ipi_cst, VALID_IPI_CST),
+    ):
+        if cst is not None and cst not in valid_set:
+            issues.append(
+                ValidationIssue(
+                    code=f"ITEM_{tax_name}_CST_INVALIDO",
+                    severity="critico",
+                    category="fiscal",
+                    message=f"Item {item.number}: CST de {tax_name} '{cst}' não é válido.",
+                    location=f"{loc}/imposto/{tax_name}/CST",
+                    actual=cst,
+                )
+            )
+
+    # Cálculos do produto: qCom * vUnCom == vProd
+    if item.quantity is None or item.quantity <= ZERO:
+        issues.append(
+            ValidationIssue(
+                code="ITEM_QUANTIDADE_INVALIDA",
+                severity="critico",
+                category="calculo",
+                message=f"Item {item.number}: quantidade comercial (<qCom>) ausente ou menor/igual a zero.",
+                location=f"{loc}/prod/qCom",
+            )
+        )
+    if item.unit_value is None or item.unit_value < ZERO:
+        issues.append(
+            ValidationIssue(
+                code="ITEM_VALOR_UNIT_INVALIDO",
+                severity="critico",
+                category="calculo",
+                message=f"Item {item.number}: valor unitário (<vUnCom>) ausente ou negativo.",
+                location=f"{loc}/prod/vUnCom",
+            )
+        )
+    if item.total_value is None or item.total_value < ZERO:
+        issues.append(
+            ValidationIssue(
+                code="ITEM_VPROD_INVALIDO",
+                severity="critico",
+                category="calculo",
+                message=f"Item {item.number}: valor total do produto (<vProd>) ausente ou negativo.",
+                location=f"{loc}/prod/vProd",
+            )
+        )
+    elif item.quantity is not None and item.unit_value is not None:
+        expected_vprod = quantize_money(item.quantity * item.unit_value)
+        if values_differ(item.total_value, expected_vprod):
+            issues.append(
+                ValidationIssue(
+                    code="ITEM_CALC_VPROD_DIVERGENTE",
+                    severity="critico",
+                    category="calculo",
+                    message=(
+                        f"Item {item.number}: vProd ({format_money(item.total_value)}) diverge de "
+                        f"qCom × vUnCom ({format_money(expected_vprod)})."
+                    ),
+                    location=f"{loc}/prod/vProd",
+                    expected=format_money(expected_vprod),
+                    actual=format_money(item.total_value),
+                    suggestion="Recalcule vProd = qCom × vUnCom com arredondamento para 2 casas.",
+                )
+            )
+
+    # Cálculo ICMS item: vBC * (pICMS / 100) == vICMS
+    if item.icms_bc > ZERO and item.icms_rate is not None:
+        expected_icms = quantize_money(item.icms_bc * (item.icms_rate / Decimal("100")))
+        if values_differ(item.icms_value, expected_icms):
+            issues.append(
+                ValidationIssue(
+                    code="ITEM_CALC_ICMS_DIVERGENTE",
+                    severity="critico",
+                    category="calculo",
+                    message=(
+                        f"Item {item.number}: vICMS ({format_money(item.icms_value)}) diverge de "
+                        f"vBC × pICMS ({format_money(expected_icms)})."
+                    ),
+                    location=f"{loc}/imposto/ICMS/vICMS",
+                    expected=format_money(expected_icms),
+                    actual=format_money(item.icms_value),
+                    suggestion="Confira a base de cálculo, alíquota e eventual redução de base do ICMS.",
+                )
+            )
+
+    return issues
+
+
+def _validate_item_cfop(
+    item: InvoiceItem,
+    invoice: ParsedInvoice,
+    loc: str,
+) -> list[ValidationIssue]:
+    issues: list[ValidationIssue] = []
+    cfop = item.cfop
+
+    if not cfop:
+        issues.append(
+            ValidationIssue(
+                code="ITEM_CFOP_AUSENTE",
+                severity="critico",
+                category="fiscal",
+                message=f"Item {item.number}: CFOP não informado.",
+                location=f"{loc}/prod/CFOP",
+                suggestion="Informe um CFOP válido de 4 dígitos.",
+            )
+        )
+        return issues
+
+    if not re.fullmatch(r"[123567]\d{3}", cfop):
+        issues.append(
+            ValidationIssue(
+                code="ITEM_CFOP_FORMATO_INVALIDO",
+                severity="critico",
+                category="fiscal",
+                message=f"Item {item.number}: CFOP '{cfop}' inválido (deve ter 4 dígitos iniciando com 1, 2, 3, 5, 6 ou 7).",
+                location=f"{loc}/prod/CFOP",
+                actual=cfop,
+            )
+        )
+        return issues
+
+    prefix = cfop[0]
+
+    # Coerência com tipo de operação: 0=Entrada (1,2,3) / 1=Saída (5,6,7)
+    if invoice.operation_type == "0" and prefix not in {"1", "2", "3"}:
+        issues.append(
+            ValidationIssue(
+                code="ITEM_CFOP_INCOMPATIVEL_TPNF",
+                severity="critico",
+                category="fiscal",
+                message=f"Item {item.number}: CFOP '{cfop}' de saída usado em nota de entrada (tpNF = 0).",
+                location=f"{loc}/prod/CFOP",
+                expected="CFOP iniciando com 1, 2 ou 3",
+                actual=cfop,
+            )
+        )
+    elif invoice.operation_type == "1" and prefix not in {"5", "6", "7"}:
+        issues.append(
+            ValidationIssue(
+                code="ITEM_CFOP_INCOMPATIVEL_TPNF",
+                severity="critico",
+                category="fiscal",
+                message=f"Item {item.number}: CFOP '{cfop}' de entrada usado em nota de saída (tpNF = 1).",
+                location=f"{loc}/prod/CFOP",
+                expected="CFOP iniciando com 5, 6 ou 7",
+                actual=cfop,
+            )
+        )
+
+    # Coerência com idDest: 1=Interna (1/5), 2=Interestadual (2/6), 3=Exterior (3/7)
+    dest_prefixes = {"1": {"1", "5"}, "2": {"2", "6"}, "3": {"3", "7"}}
+    if invoice.destination_id in dest_prefixes and prefix not in dest_prefixes[invoice.destination_id]:
+        issues.append(
+            ValidationIssue(
+                code="ITEM_CFOP_INCOMPATIVEL_IDDEST",
+                severity="critico",
+                category="fiscal",
+                message=(
+                    f"Item {item.number}: CFOP '{cfop}' incompatível com identificador de destino "
+                    f"(idDest = {invoice.destination_id})."
+                ),
+                location=f"{loc}/prod/CFOP",
+                actual=cfop,
+                suggestion="Alinhe o primeiro dígito do CFOP com o destino da operação (1/5 interna, 2/6 interestadual, 3/7 exterior).",
+            )
+        )
+
+    # Coerência com UF emitente vs UF destinatário
+    emit_uf = invoice.emitter.uf.upper() if invoice.emitter.uf else None
+    dest_uf = invoice.recipient.uf.upper() if invoice.recipient.uf else None
+    if emit_uf and dest_uf:
+        if dest_uf == "EX" and prefix not in {"3", "7"}:
+            issues.append(
+                ValidationIssue(
+                    code="ITEM_CFOP_EXTERIOR_DIVERGENTE",
+                    severity="critico",
+                    category="fiscal",
+                    message=f"Item {item.number}: operação com exterior (UF=EX) exige CFOP iniciado em 3 ou 7 (encontrado '{cfop}').",
+                    location=f"{loc}/prod/CFOP",
+                    actual=cfop,
+                )
+            )
+        elif emit_uf == dest_uf and dest_uf != "EX" and prefix not in {"1", "5"}:
+            issues.append(
+                ValidationIssue(
+                    code="ITEM_CFOP_INTERNA_DIVERGENTE",
+                    severity="alerta",
+                    category="fiscal",
+                    message=(
+                        f"Item {item.number}: emitente e destinatário estão na mesma UF ({emit_uf}), "
+                        f"mas o CFOP '{cfop}' indica operação interestadual/exterior."
+                    ),
+                    location=f"{loc}/prod/CFOP",
+                    actual=cfop,
+                    suggestion="Confirme se a operação é presencial/interna (CFOP 1xxx/5xxx) ou exceção específica.",
+                )
+            )
+        elif emit_uf != dest_uf and dest_uf != "EX" and prefix not in {"2", "6"}:
+            issues.append(
+                ValidationIssue(
+                    code="ITEM_CFOP_INTERESTADUAL_DIVERGENTE",
+                    severity="critico",
+                    category="fiscal",
+                    message=(
+                        f"Item {item.number}: emitente ({emit_uf}) e destinatário ({dest_uf}) são de UFs diferentes, "
+                        f"mas o CFOP '{cfop}' não é interestadual (2xxx/6xxx)."
+                    ),
+                    location=f"{loc}/prod/CFOP",
+                    actual=cfop,
+                )
+            )
+
+    return issues
+
+
+def _validate_item_icms(
+    item: InvoiceItem,
+    invoice: ParsedInvoice,
+    loc: str,
+) -> list[ValidationIssue]:
+    issues: list[ValidationIssue] = []
+
+    if item.icms_orig is not None and item.icms_orig not in VALID_ORIG:
+        issues.append(
+            ValidationIssue(
+                code="ITEM_ICMS_ORIGEM_INVALIDA",
+                severity="critico",
+                category="fiscal",
+                message=f"Item {item.number}: origem da mercadoria ('{item.icms_orig}') deve estar entre 0 e 8.",
+                location=f"{loc}/imposto/ICMS/orig",
+                actual=item.icms_orig,
+            )
+        )
+
+    if item.icms_cst is None and item.icms_csosn is None:
+        issues.append(
+            ValidationIssue(
+                code="ITEM_ICMS_CST_AUSENTE",
+                severity="critico",
+                category="fiscal",
+                message=f"Item {item.number}: grupo de ICMS sem CST nem CSOSN informado.",
+                location=f"{loc}/imposto/ICMS",
+            )
+        )
+        return issues
+
+    if item.icms_cst is not None and item.icms_cst not in VALID_ICMS_CST:
+        issues.append(
+            ValidationIssue(
+                code="ITEM_ICMS_CST_INVALIDO",
+                severity="critico",
+                category="fiscal",
+                message=f"Item {item.number}: CST de ICMS '{item.icms_cst}' inválido.",
+                location=f"{loc}/imposto/ICMS/CST",
+                actual=item.icms_cst,
+            )
+        )
+
+    if item.icms_csosn is not None and item.icms_csosn not in VALID_ICMS_CSOSN:
+        issues.append(
+            ValidationIssue(
+                code="ITEM_ICMS_CSOSN_INVALIDO",
+                severity="critico",
+                category="fiscal",
+                message=f"Item {item.number}: CSOSN '{item.icms_csosn}' inválido.",
+                location=f"{loc}/imposto/ICMS/CSOSN",
+                actual=item.icms_csosn,
+            )
+        )
+
+    crt = invoice.emitter.crt
+    if crt == "1" and item.icms_cst is not None and item.icms_csosn is None:
+        issues.append(
+            ValidationIssue(
+                code="ITEM_CRT_SIMPLES_COM_CST",
+                severity="alerta",
+                category="fiscal",
+                message=f"Item {item.number}: emitente no Simples Nacional (CRT=1) usando CST '{item.icms_cst}' em vez de CSOSN.",
+                location=f"{loc}/imposto/ICMS",
+                suggestion="Para Simples Nacional (CRT=1), utilize CSOSN (ex.: 102, 101, 500, 900).",
+            )
+        )
+    elif crt == "3" and item.icms_csosn is not None and item.icms_cst is None:
+        issues.append(
+            ValidationIssue(
+                code="ITEM_CRT_NORMAL_COM_CSOSN",
+                severity="critico",
+                category="fiscal",
+                message=f"Item {item.number}: emitente no Regime Normal (CRT=3) usando CSOSN '{item.icms_csosn}' em vez de CST.",
+                location=f"{loc}/imposto/ICMS",
+                suggestion="Para Regime Normal (CRT=3), utilize CST de ICMS (ex.: 00, 10, 20, 40, 60).",
+            )
+        )
+
+    return issues
+
+
+def _validate_totals(invoice: ParsedInvoice) -> list[ValidationIssue]:
+    issues: list[ValidationIssue] = []
+    if not invoice.items:
+        return issues
+
+    totals = invoice.totals
+    sum_checks = [
+        ("vProd", totals.v_prod, sum((i.total_value or ZERO) for i in invoice.items)),
+        ("vDesc", totals.v_desc, sum(i.discount for i in invoice.items)),
+        ("vFrete", totals.v_frete, sum(i.freight for i in invoice.items)),
+        ("vSeg", totals.v_seg, sum(i.insurance for i in invoice.items)),
+        ("vOutro", totals.v_outro, sum(i.other_expenses for i in invoice.items)),
+        ("vICMS", totals.v_icms, sum(i.icms_value for i in invoice.items)),
+        ("vIPI", totals.v_ipi, sum(i.ipi_value for i in invoice.items)),
+        ("vPIS", totals.v_pis, sum(i.pis_value for i in invoice.items)),
+        ("vCOFINS", totals.v_cofins, sum(i.cofins_value for i in invoice.items)),
+    ]
+
+    for field_name, reported, summed in sum_checks:
+        reported_q = quantize_money(reported)
+        summed_q = quantize_money(summed)
+        if values_differ(reported_q, summed_q):
+            issues.append(
+                ValidationIssue(
+                    code=f"TOTAL_{field_name.upper()}_DIVERGENTE",
+                    severity="critico",
+                    category="calculo",
+                    message=(
+                        f"Totalizador <{field_name}> ({format_money(reported_q)}) diverge do somatório "
+                        f"dos itens ({format_money(summed_q)})."
+                    ),
+                    location=f"infNFe/total/ICMSTot/{field_name}",
+                    expected=format_money(summed_q),
+                    actual=format_money(reported_q),
+                    suggestion=f"Recalcule ICMSTot/{field_name} como a soma exata dos itens.",
+                )
+            )
+
+    expected_vnf = quantize_money(
+        totals.v_prod
+        - totals.v_desc
+        - totals.v_icms_deson
+        + totals.v_st
+        + totals.v_frete
+        + totals.v_seg
+        + totals.v_outro
+        + totals.v_ii
+        + totals.v_ipi
+    )
+    reported_vnf = quantize_money(totals.v_nf)
+    if values_differ(reported_vnf, expected_vnf):
+        issues.append(
+            ValidationIssue(
+                code="TOTAL_VNF_DIVERGENTE",
+                severity="critico",
+                category="calculo",
+                message=(
+                    f"Valor total da NF-e (<vNF> = {format_money(reported_vnf)}) diverge da composição "
+                    f"dos totalizadores ({format_money(expected_vnf)})."
+                ),
+                location="infNFe/total/ICMSTot/vNF",
+                expected=format_money(expected_vnf),
+                actual=format_money(reported_vnf),
+                suggestion=(
+                    "Confira a fórmula: vNF = vProd - vDesc - vICMSDeson + vST + "
+                    "vFrete + vSeg + vOutro + vII + vIPI."
+                ),
+            )
+        )
+
+    return issues
+
+==> app/validators/nfse_rules.py <==
+"""Validadores fiscais, cadastrais e matemáticos para NFS-e."""
+
+from decimal import Decimal
+
+from app.models import ParsedInvoice, ValidationIssue
+from app.validators.common import (
+    format_money,
+    is_valid_cnpj,
+    is_valid_cpf,
+    quantize_money,
+    values_differ,
+)
+
+ZERO = Decimal("0.00")
+
+
+def validate_nfse(invoice: ParsedInvoice) -> list[ValidationIssue]:
+    """Executa validações de identificação, serviço, ISS e valor líquido da NFS-e."""
+    issues: list[ValidationIssue] = []
+
+    if invoice.emitter.cnpj and not is_valid_cnpj(invoice.emitter.cnpj):
+        issues.append(
+            ValidationIssue(
+                code="NFSE_CNPJ_PRESTADOR_INVALIDO",
+                severity="critico",
+                category="identificacao",
+                message=f"CNPJ do prestador inválido: '{invoice.emitter.cnpj}'.",
+                location="Prestador/Cnpj",
+                actual=invoice.emitter.cnpj,
+            )
+        )
+    elif invoice.emitter.cpf and not is_valid_cpf(invoice.emitter.cpf):
+        issues.append(
+            ValidationIssue(
+                code="NFSE_CPF_PRESTADOR_INVALIDO",
+                severity="critico",
+                category="identificacao",
+                message=f"CPF do prestador inválido: '{invoice.emitter.cpf}'.",
+                location="Prestador/Cpf",
+                actual=invoice.emitter.cpf,
+            )
+        )
+
+    if invoice.recipient.cnpj and not is_valid_cnpj(invoice.recipient.cnpj):
+        issues.append(
+            ValidationIssue(
+                code="NFSE_CNPJ_TOMADOR_INVALIDO",
+                severity="critico",
+                category="identificacao",
+                message=f"CNPJ do tomador inválido: '{invoice.recipient.cnpj}'.",
+                location="Tomador/Cnpj",
+                actual=invoice.recipient.cnpj,
+            )
+        )
+    elif invoice.recipient.cpf and not is_valid_cpf(invoice.recipient.cpf):
+        issues.append(
+            ValidationIssue(
+                code="NFSE_CPF_TOMADOR_INVALIDO",
+                severity="critico",
+                category="identificacao",
+                message=f"CPF do tomador inválido: '{invoice.recipient.cpf}'.",
+                location="Tomador/Cpf",
+                actual=invoice.recipient.cpf,
+            )
+        )
+
+    srv = invoice.nfse_service
+    if srv is None:
+        return issues
+
+    if not srv.discriminacao:
+        issues.append(
+            ValidationIssue(
+                code="NFSE_DISCRIMINACAO_AUSENTE",
+                severity="alerta",
+                category="fiscal",
+                message="Discriminação do serviço não informada.",
+                location="Servico/Discriminacao",
+                suggestion="Descreva o serviço prestado no campo <Discriminacao>.",
+            )
+        )
+
+    if not srv.item_lista_servico:
+        issues.append(
+            ValidationIssue(
+                code="NFSE_ITEM_SERVICO_AUSENTE",
+                severity="alerta",
+                category="fiscal",
+                message="Código do item da lista de serviços (LC 116/2003 ou cTribNac) não informado.",
+                location="Servico/ItemListaServico",
+            )
+        )
+
+    if srv.valor_servicos is None or srv.valor_servicos <= ZERO:
+        issues.append(
+            ValidationIssue(
+                code="NFSE_VALOR_SERVICOS_INVALIDO",
+                severity="critico",
+                category="calculo",
+                message="Valor dos serviços (<ValorServicos>) ausente ou menor/igual a zero.",
+                location="Servico/Valores/ValorServicos",
+            )
+        )
+        return issues
+
+    base_calculo = srv.base_calculo
+    if base_calculo is None:
+        base_calculo = srv.valor_servicos - srv.valor_deducoes - srv.desconto_incondicionado
+
+    if base_calculo > ZERO and srv.aliquota is not None and srv.aliquota > ZERO:
+        # Alguns municípios informam 0.05 (5%) e outros 5.00 (5%)
+        factor = srv.aliquota if srv.aliquota < Decimal("1") else (srv.aliquota / Decimal("100"))
+        expected_iss = quantize_money(base_calculo * factor)
+        if srv.valor_iss > ZERO and values_differ(srv.valor_iss, expected_iss):
+            issues.append(
+                ValidationIssue(
+                    code="NFSE_CALC_ISS_DIVERGENTE",
+                    severity="critico",
+                    category="calculo",
+                    message=(
+                        f"Valor do ISS ({format_money(srv.valor_iss)}) diverge de Base de Cálculo × Alíquota "
+                        f"({format_money(expected_iss)})."
+                    ),
+                    location="Servico/Valores/ValorIss",
+                    expected=format_money(expected_iss),
+                    actual=format_money(srv.valor_iss),
+                    suggestion="Verifique se a alíquota e as deduções da base de cálculo estão corretas.",
+                )
+            )
+
+    if srv.valor_liquido is not None:
+        iss_descontado = srv.valor_iss_retido
+        if iss_descontado == ZERO and srv.iss_retido in {"1", "2"} and srv.iss_retido == "1":
+            iss_descontado = srv.valor_iss
+
+        expected_liquido = quantize_money(
+            srv.valor_servicos
+            - srv.valor_pis
+            - srv.valor_cofins
+            - srv.valor_inss
+            - srv.valor_ir
+            - srv.valor_csll
+            - srv.outras_retencoes
+            - iss_descontado
+            - srv.desconto_incondicionado
+            - srv.desconto_condicionado
+        )
+        if values_differ(srv.valor_liquido, expected_liquido):
+            issues.append(
+                ValidationIssue(
+                    code="NFSE_VALOR_LIQUIDO_DIVERGENTE",
+                    severity="critico",
+                    category="calculo",
+                    message=(
+                        f"Valor líquido da NFS-e ({format_money(srv.valor_liquido)}) diverge do cálculo "
+                        f"esperado ({format_money(expected_liquido)})."
+                    ),
+                    location="Servico/Valores/ValorLiquidoNfse",
+                    expected=format_money(expected_liquido),
+                    actual=format_money(srv.valor_liquido),
+                    suggestion="Confira retenções federais, ISS retido e descontos aplicados ao valor dos serviços.",
+                )
+            )
+
+    return issues
+
+==> app/validators/structure.py <==
+"""Validadores estruturais de árvore XML e validação opcional contra schema XSD."""
+
+from lxml import etree
+
+from app.models import ParsedInvoice, ValidationIssue
+from app.parsers.xml_utils import (
+    find_all_descendants,
+    find_descendant,
+    find_direct_child,
+    parse_xml_bytes,
+)
+
+
+def validate_xsd(root: etree._Element, xsd_bytes: bytes) -> list[ValidationIssue]:
+    """Valida um XML contra um arquivo de schema XSD fornecido pelo usuário."""
+    issues: list[ValidationIssue] = []
+    try:
+        xsd_doc = parse_xml_bytes(xsd_bytes)
+        schema = etree.XMLSchema(xsd_doc)
+    except (etree.XMLSyntaxError, etree.XMLSchemaParseError) as exc:
+        issues.append(
+            ValidationIssue(
+                code="XSD_INVALIDO",
+                severity="critico",
+                category="schema",
+                message=f"Não foi possível compilar o schema XSD informado: {exc}",
+                location="schema.xsd",
+                suggestion="Verifique se o XSD enviado é válido e contém todos os arquivos importados/incluídos.",
+            )
+        )
+        return issues
+
+    if not schema.validate(root):
+        for error in schema.error_log:
+            issues.append(
+                ValidationIssue(
+                    code="XSD_VIOLATION",
+                    severity="critico",
+                    category="schema",
+                    message=error.message,
+                    location=f"linha {error.line}, coluna {error.column}",
+                    suggestion="Ajuste a tag ou tipo de dado conforme a especificação oficial do layout XSD.",
+                )
+            )
+    return issues
+
+
+def validate_structure(root: etree._Element, invoice: ParsedInvoice) -> list[ValidationIssue]:
+    """Valida presença dos blocos estruturais obrigatórios conforme o tipo de documento."""
+    issues: list[ValidationIssue] = []
+
+    if invoice.document_type == "desconhecido":
+        issues.append(
+            ValidationIssue(
+                code="DOCUMENTO_NAO_RECONHECIDO",
+                severity="critico",
+                category="estrutura",
+                message="O XML não corresponde a um layout reconhecido de NF-e, NFC-e ou NFS-e.",
+                location=root.tag,
+                suggestion="Envie um XML de NF-e/NFC-e (nfeProc/NFe) ou NFS-e (ABRASF/Nacional).",
+            )
+        )
+        return issues
+
+    if invoice.document_type in ("nfe", "nfce"):
+        issues.extend(_validate_nfe_structure(root, invoice))
+    elif invoice.document_type == "nfse":
+        issues.extend(_validate_nfse_structure(root, invoice))
+
+    return issues
+
+
+def _validate_nfe_structure(root: etree._Element, invoice: ParsedInvoice) -> list[ValidationIssue]:
+    issues: list[ValidationIssue] = []
+    inf_nfe = find_descendant(root, "infNFe")
+
+    if inf_nfe is None:
+        issues.append(
+            ValidationIssue(
+                code="NFE_SEM_INFNFE",
+                severity="critico",
+                category="estrutura",
+                message="Bloco obrigatório <infNFe> não encontrado.",
+                location="/",
+                suggestion="Verifique se o XML pertence a uma NF-e/NFC-e válida.",
+            )
+        )
+        return issues
+
+    if not inf_nfe.attrib.get("versao"):
+        issues.append(
+            ValidationIssue(
+                code="NFE_SEM_VERSAO",
+                severity="alerta",
+                category="estrutura",
+                message="Atributo 'versao' ausente em <infNFe> (esperado ex.: 4.00).",
+                location="infNFe",
+                suggestion="Informe o atributo versao=\"4.00\" na tag <infNFe>.",
+            )
+        )
+
+    required_children = [
+        ("ide", "Identificação da NF-e (<ide>)"),
+        ("emit", "Dados do emitente (<emit>)"),
+        ("total", "Totalizadores (<total>)"),
+    ]
+    if invoice.document_type == "nfe":
+        required_children.append(("dest", "Dados do destinatário (<dest>)"))
+
+    for tag, label in required_children:
+        if find_direct_child(inf_nfe, tag) is None:
+            issues.append(
+                ValidationIssue(
+                    code=f"NFE_FALTA_{tag.upper()}",
+                    severity="critico",
+                    category="estrutura",
+                    message=f"Bloco obrigatório ausente: {label}.",
+                    location=f"infNFe/{tag}",
+                    suggestion=f"Inclua a tag <{tag}> dentro de <infNFe>.",
+                )
+            )
+
+    total_node = find_direct_child(inf_nfe, "total")
+    if total_node is not None and find_direct_child(total_node, "ICMSTot") is None:
+        issues.append(
+            ValidationIssue(
+                code="NFE_FALTA_ICMSTOT",
+                severity="critico",
+                category="estrutura",
+                message="Bloco obrigatório <ICMSTot> ausente dentro de <total>.",
+                location="infNFe/total/ICMSTot",
+                suggestion="Adicione os totalizadores em <total><ICMSTot>.",
+            )
+        )
+
+    if not find_all_descendants(inf_nfe, "det"):
+        issues.append(
+            ValidationIssue(
+                code="NFE_SEM_ITENS",
+                severity="critico",
+                category="estrutura",
+                message="Nenhum item (<det>) encontrado na nota fiscal.",
+                location="infNFe/det",
+                suggestion="Uma NF-e/NFC-e deve conter ao menos um elemento <det>.",
+            )
+        )
+
+    if not invoice.has_protocol:
+        issues.append(
+            ValidationIssue(
+                code="NFE_SEM_PROTOCOLO",
+                severity="alerta",
+                category="estrutura",
+                message="XML sem protocolo de autorização (<protNFe>) — aparenta ser XML pré-autorização ou não processado.",
+                location="nfeProc/protNFe",
+                suggestion="Para documento autorizado pela SEFAZ, utilize o XML completo (nfeProc com protNFe).",
+            )
+        )
+    elif invoice.protocol_status and invoice.protocol_status != "100":
+        issues.append(
+            ValidationIssue(
+                code="NFE_PROTOCOLO_NAO_AUTORIZADO",
+                severity="alerta",
+                category="estrutura",
+                message=f"Status do protocolo SEFAZ (cStat) é '{invoice.protocol_status}', diferente de '100' (Autorizado).",
+                location="protNFe/infProt/cStat",
+                expected="100",
+                actual=invoice.protocol_status,
+                suggestion="Confira se a nota foi cancelada, denegada ou rejeitada na SEFAZ.",
+            )
+        )
+
+    return issues
+
+
+def _validate_nfse_structure(root: etree._Element, invoice: ParsedInvoice) -> list[ValidationIssue]:
+    issues: list[ValidationIssue] = []
+
+    if not invoice.emitter.cnpj and not invoice.emitter.cpf:
+        issues.append(
+            ValidationIssue(
+                code="NFSE_PRESTADOR_SEM_DOC",
+                severity="critico",
+                category="estrutura",
+                message="CNPJ/CPF do prestador de serviços não encontrado no XML da NFS-e.",
+                location="Prestador",
+                suggestion="Verifique os dados de identificação do prestador no XML.",
+            )
+        )
+
+    if invoice.nfse_service is None:
+        issues.append(
+            ValidationIssue(
+                code="NFSE_SEM_SERVICO",
+                severity="critico",
+                category="estrutura",
+                message="Bloco de dados do serviço e valores não encontrado na NFS-e.",
+                location="Servico",
+                suggestion="Inclua os dados do serviço prestado e seus valores.",
+            )
+        )
+
+    if not invoice.number:
+        issues.append(
+            ValidationIssue(
+                code="NFSE_SEM_NUMERO",
+                severity="alerta",
+                category="identificacao",
+                message="Número da NFS-e não identificado (pode se tratar de um RPS ainda não convertido).",
+                location="InfNfse/Numero",
+                suggestion="Confirme se o arquivo é uma NFS-e emitida ou um lote de RPS.",
+            )
+        )
+
+    return issues
+
+==> app/web/index.html <==
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Revisor Automático de Notas Fiscais</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <div class="brand">
+        <span class="brand-badge">NF</span>
+        <div>
+          <h1>Revisor Automático de Notas Fiscais</h1>
+          <p>Validação estrutural, schema XSD, códigos fiscais e cálculos de NF-e, NFC-e e NFS-e</p>
+        </div>
+      </div>
+      <a class="docs-link" href="/docs" target="_blank" rel="noopener">API Swagger</a>
+    </div>
+  </header>
+
+  <main class="container main-content">
+    <section class="card upload-card">
+      <div id="drop-zone" class="drop-zone" tabindex="0" role="button" aria-label="Selecionar ou arrastar arquivos XML">
+        <input id="xml-input" type="file" accept=".xml,text/xml,application/xml" multiple hidden />
+        <div class="drop-icon">XML</div>
+        <h2>Arraste seus arquivos XML aqui</h2>
+        <p>ou clique para selecionar um ou mais arquivos de <strong>NF-e</strong>, <strong>NFC-e</strong> ou <strong>NFS-e</strong></p>
+        <div id="selected-files" class="selected-files"></div>
+      </div>
+
+      <div class="upload-options">
+        <label class="xsd-picker">
+          <span>Schema XSD (opcional):</span>
+          <input id="xsd-input" type="file" accept=".xsd" />
+        </label>
+
+        <div class="actions-row">
+          <button id="review-btn" class="btn btn-primary" type="button" disabled>Revisar XMLs</button>
+          <button id="clear-btn" class="btn btn-ghost" type="button">Limpar</button>
+        </div>
+      </div>
+
+      <div class="samples-bar">
+        <span>Testar com exemplos:</span>
+        <button class="btn btn-sample" type="button" data-sample="nfe_valida">NF-e válida</button>
+        <button class="btn btn-sample" type="button" data-sample="nfe_erros">NF-e com erros</button>
+        <button class="btn btn-sample" type="button" data-sample="nfse_erros">NFS-e com divergências</button>
+        <button class="btn btn-sample" type="button" data-sample="todos">Lote completo (3 XMLs)</button>
+      </div>
+    </section>
+
+    <section id="error-banner" class="error-banner hidden" role="alert"></section>
+
+    <section id="results-section" class="results-section hidden">
+      <div class="kpi-grid">
+        <div class="kpi-card">
+          <span class="kpi-label">Arquivos analisados</span>
+          <strong id="kpi-total" class="kpi-value">0</strong>
+        </div>
+        <div class="kpi-card kpi-ok">
+          <span class="kpi-label">Aprovadas</span>
+          <strong id="kpi-approved" class="kpi-value">0</strong>
+        </div>
+        <div class="kpi-card kpi-warn">
+          <span class="kpi-label">Com alertas</span>
+          <strong id="kpi-warning" class="kpi-value">0</strong>
+        </div>
+        <div class="kpi-card kpi-err">
+          <span class="kpi-label">Reprovadas</span>
+          <strong id="kpi-rejected" class="kpi-value">0</strong>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">Total de ocorrências</span>
+          <strong id="kpi-issues" class="kpi-value">0</strong>
+        </div>
+      </div>
+
+      <div class="toolbar">
+        <div class="filter-group" role="group" aria-label="Filtrar por severidade">
+          <button class="filter-btn active" type="button" data-filter="todos">Todas</button>
+          <button class="filter-btn" type="button" data-filter="critico">Críticos</button>
+          <button class="filter-btn" type="button" data-filter="alerta">Alertas</button>
+          <button class="filter-btn" type="button" data-filter="info">Informativos</button>
+        </div>
+
+        <div class="export-group">
+          <button id="export-json-btn" class="btn btn-secondary" type="button">Exportar JSON</button>
+          <button id="export-csv-btn" class="btn btn-secondary" type="button">Exportar CSV</button>
+        </div>
+      </div>
+
+      <div id="reports-container" class="reports-container"></div>
+    </section>
+  </main>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
+
+==> app/web/static/app.js <==
+const dropZone = document.getElementById("drop-zone");
+const xmlInput = document.getElementById("xml-input");
+const xsdInput = document.getElementById("xsd-input");
+const selectedFilesEl = document.getElementById("selected-files");
+const reviewBtn = document.getElementById("review-btn");
+const clearBtn = document.getElementById("clear-btn");
+const errorBanner = document.getElementById("error-banner");
+const resultsSection = document.getElementById("results-section");
+const reportsContainer = document.getElementById("reports-container");
+
+let selectedFiles = [];
+let lastBatchReport = null;
+let currentFilter = "todos";
+
+const STATUS_LABELS = {
+  aprovada: "Aprovada",
+  aprovada_com_alertas: "Aprovada com alertas",
+  reprovada: "Reprovada",
+};
+
+const SEVERITY_LABELS = {
+  critico: "Crítico",
+  alerta: "Alerta",
+  info: "Info",
+};
+
+function escapeHtml(value) {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function showError(message) {
+  errorBanner.textContent = message;
+  errorBanner.classList.remove("hidden");
+}
+
+function clearError() {
+  errorBanner.textContent = "";
+  errorBanner.classList.add("hidden");
+}
+
+function renderSelectedFiles() {
+  selectedFilesEl.innerHTML = "";
+  for (const file of selectedFiles) {
+    const chip = document.createElement("span");
+    chip.className = "file-chip";
+    chip.textContent = file.name;
+    selectedFilesEl.appendChild(chip);
+  }
+  reviewBtn.disabled = selectedFiles.length === 0;
+}
+
+function setSelectedFiles(fileList) {
+  selectedFiles = Array.from(fileList || []);
+  renderSelectedFiles();
+}
+
+dropZone.addEventListener("click", () => xmlInput.click());
+dropZone.addEventListener("keydown", (event) => {
+  if (event.key === "Enter" || event.key === " ") {
+    event.preventDefault();
+    xmlInput.click();
+  }
+});
+
+xmlInput.addEventListener("change", (event) => {
+  setSelectedFiles(event.target.files);
+});
+
+dropZone.addEventListener("dragover", (event) => {
+  event.preventDefault();
+  dropZone.classList.add("dragover");
+});
+
+dropZone.addEventListener("dragleave", () => {
+  dropZone.classList.remove("dragover");
+});
+
+dropZone.addEventListener("drop", (event) => {
+  event.preventDefault();
+  dropZone.classList.remove("dragover");
+  if (event.dataTransfer?.files?.length) {
+    setSelectedFiles(event.dataTransfer.files);
+  }
+});
+
+clearBtn.addEventListener("click", () => {
+  selectedFiles = [];
+  xmlInput.value = "";
+  xsdInput.value = "";
+  lastBatchReport = null;
+  renderSelectedFiles();
+  clearError();
+  resultsSection.classList.add("hidden");
+  reportsContainer.innerHTML = "";
+});
+
+async function submitReview() {
+  if (selectedFiles.length === 0) return;
+  clearError();
+  reviewBtn.disabled = true;
+  reviewBtn.textContent = "Analisando...";
+
+  try {
+    const formData = new FormData();
+    for (const file of selectedFiles) {
+      formData.append("files", file);
+    }
+    if (xsdInput.files?.[0]) {
+      formData.append("xsd", xsdInput.files[0]);
+    }
+
+    const response = await fetch("/api/review", {
+      method: "POST",
+      body: formData,
+    });
+
+    if (!response.ok) {
+      const payload = await response.json().catch(() => ({}));
+      throw new Error(payload.detail || `Erro HTTP ${response.status}`);
+    }
+
+    lastBatchReport = await response.json();
+    renderBatchReport(lastBatchReport);
+  } catch (err) {
+    showError(`Falha ao revisar XML(s): ${err.message}`);
+  } finally {
+    reviewBtn.disabled = selectedFiles.length === 0;
+    reviewBtn.textContent = "Revisar XMLs";
+  }
+}
+
+async function runSample(sampleId) {
+  clearError();
+  try {
+    const response = await fetch(`/api/review/sample/${encodeURIComponent(sampleId)}`, {
+      method: "POST",
+    });
+    if (!response.ok) {
+      const payload = await response.json().catch(() => ({}));
+      throw new Error(payload.detail || `Erro HTTP ${response.status}`);
+    }
+    lastBatchReport = await response.json();
+    renderBatchReport(lastBatchReport);
+  } catch (err) {
+    showError(`Falha ao executar exemplo: ${err.message}`);
+  }
+}
+
+reviewBtn.addEventListener("click", submitReview);
+
+document.querySelectorAll(".btn-sample").forEach((btn) => {
+  btn.addEventListener("click", () => runSample(btn.dataset.sample));
+});
+
+document.querySelectorAll(".filter-btn").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    currentFilter = btn.dataset.filter;
+    document.querySelectorAll(".filter-btn").forEach((b) => b.classList.remove("active"));
+    btn.classList.add("active");
+    if (lastBatchReport) {
+      renderBatchReport(lastBatchReport);
+    }
+  });
+});
+
+function renderBatchReport(batch) {
+  resultsSection.classList.remove("hidden");
+  document.getElementById("kpi-total").textContent = batch.total_files;
+  document.getElementById("kpi-approved").textContent = batch.approved_count;
+  document.getElementById("kpi-warning").textContent = batch.warning_count;
+  document.getElementById("kpi-rejected").textContent = batch.rejected_count;
+  document.getElementById("kpi-issues").textContent = batch.total_issues;
+
+  reportsContainer.innerHTML = batch.reports.map(renderSingleReport).join("");
+}
+
+function renderSingleReport(report) {
+  const s = report.summary || {};
+  const filteredIssues = report.issues.filter(
+    (issue) => currentFilter === "todos" || issue.severity === currentFilter
+  );
+
+  const issuesHtml =
+    filteredIssues.length === 0
+      ? `<div class="empty-issues">${
+          report.issues.length === 0
+            ? "Nenhuma inconsistência encontrada neste XML."
+            : "Nenhuma ocorrência para o filtro selecionado."
+        }</div>`
+      : filteredIssues
+          .map(
+            (issue) => `
+          <div class="issue-card issue-${escapeHtml(issue.severity)}">
+            <div class="issue-meta">
+              <span class="sev-pill sev-${escapeHtml(issue.severity)}">${escapeHtml(
+                SEVERITY_LABELS[issue.severity] || issue.severity
+              )}</span>
+              <span class="issue-code">${escapeHtml(issue.code)}</span>
+              <span class="issue-loc">${escapeHtml(issue.location)}</span>
+            </div>
+            <p class="issue-msg">${escapeHtml(issue.message)}</p>
+            ${
+              issue.expected || issue.actual
+                ? `<div class="issue-diff">
+                    ${issue.expected ? `<strong>Esperado:</strong> ${escapeHtml(issue.expected)} ` : ""}
+                    ${issue.actual ? `<strong>Encontrado:</strong> ${escapeHtml(issue.actual)}` : ""}
+                  </div>`
+                : ""
+            }
+            ${
+              issue.suggestion
+                ? `<div class="issue-suggestion"><strong>Sugestão:</strong> ${escapeHtml(issue.suggestion)}</div>`
+                : ""
+            }
+          </div>
+        `
+          )
+          .join("");
+
+  return `
+    <article class="report-card">
+      <div class="report-header">
+        <div class="report-title-wrap">
+          <div class="report-title">
+            <span>${escapeHtml(report.filename)}</span>
+            <span class="doc-tag">${escapeHtml(report.document_type)}</span>
+          </div>
+          <small style="color: var(--muted);">
+            Críticos: ${report.counts.critico} · Alertas: ${report.counts.alerta} · Info: ${report.counts.info}
+          </small>
+        </div>
+        <span class="status-badge status-${escapeHtml(report.status)}">
+          ${escapeHtml(STATUS_LABELS[report.status] || report.status)}
+        </span>
+      </div>
+
+      <div class="summary-grid">
+        <div class="summary-item"><span>Número / Série</span><strong>${escapeHtml(s.number || "—")}${s.series ? ` / ${escapeHtml(s.series)}` : ""}</strong></div>
+        <div class="summary-item"><span>Emitente / Prestador</span><strong>${escapeHtml(s.emitter_name || "—")}${s.emitter_document ? ` (${escapeHtml(s.emitter_document)})` : ""}</strong></div>
+        <div class="summary-item"><span>Destinatário / Tomador</span><strong>${escapeHtml(s.recipient_name || "—")}${s.recipient_document ? ` (${escapeHtml(s.recipient_document)})` : ""}</strong></div>
+        <div class="summary-item"><span>Itens</span><strong>${escapeHtml(s.items_count ?? 0)}</strong></div>
+        <div class="summary-item"><span>Valor Total</span><strong>R$ ${escapeHtml(s.total_value || "0.00")}</strong></div>
+        <div class="summary-item"><span>Chave / Código</span><strong>${escapeHtml(s.access_key || "—")}</strong></div>
+      </div>
+
+      <div class="issues-list">
+        ${issuesHtml}
+      </div>
+    </article>
+  `;
+}
+
+function downloadBlob(content, filename, mimeType) {
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
+document.getElementById("export-json-btn").addEventListener("click", () => {
+  if (!lastBatchReport) return;
+  downloadBlob(
+    JSON.stringify(lastBatchReport, null, 2),
+    "relatorio-revisao-nf.json",
+    "application/json"
+  );
+});
+
+document.getElementById("export-csv-btn").addEventListener("click", () => {
+  if (!lastBatchReport) return;
+  const rows = [["arquivo", "tipo", "status", "severidade", "categoria", "codigo", "localizacao", "mensagem", "esperado", "encontrado", "sugestao"]];
+  for (const report of lastBatchReport.reports) {
+    if (report.issues.length === 0) {
+      rows.push([report.filename, report.document_type, report.status, "ok", "", "", "", "Sem inconsistências", "", "", ""]);
+      continue;
+    }
+    for (const issue of report.issues) {
+      rows.push([
+        report.filename,
+        report.document_type,
+        report.status,
+        issue.severity,
+        issue.category,
+        issue.code,
+        issue.location,
+        issue.message,
+        issue.expected || "",
+        issue.actual || "",
+        issue.suggestion || "",
+      ]);
+    }
+  }
+  const csv = rows
+    .map((cols) => cols.map((col) => `"${String(col).replace(/"/g, '""')}"`).join(";"))
+    .join("\n");
+  downloadBlob(csv, "relatorio-revisao-nf.csv", "text/csv;charset=utf-8");
+});
+
+==> app/web/static/styles.css <==
+:root {
+  --bg: #0f172a;
+  --surface: #1e293b;
+  --surface-alt: #0b1220;
+  --border: #334155;
+  --text: #f1f5f9;
+  --muted: #94a3b8;
+  --primary: #3b82f6;
+  --primary-hover: #2563eb;
+  --ok: #10b981;
+  --ok-bg: rgba(16, 185, 129, 0.14);
+  --warn: #f59e0b;
+  --warn-bg: rgba(245, 158, 11, 0.14);
+  --err: #ef4444;
+  --err-bg: rgba(239, 68, 68, 0.15);
+  --info: #38bdf8;
+  --info-bg: rgba(56, 189, 248, 0.14);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font-family: Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  background: var(--bg);
+  color: var(--text);
+  line-height: 1.5;
+}
+
+.container {
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 0 20px;
+}
+
+.topbar {
+  background: var(--surface-alt);
+  border-bottom: 1px solid var(--border);
+  padding: 18px 0;
+}
+
+.topbar-inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.brand-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
+  background: var(--primary);
+  color: #fff;
+  font-weight: 800;
+  font-size: 16px;
+  flex-shrink: 0;
+}
+
+.brand h1 {
+  margin: 0;
+  font-size: 20px;
+}
+
+.brand p {
+  margin: 2px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.docs-link {
+  color: var(--info);
+  text-decoration: none;
+  font-size: 13px;
+  font-weight: 600;
+  border: 1px solid var(--border);
+  padding: 8px 12px;
+  border-radius: 8px;
+}
+
+.docs-link:hover {
+  border-color: var(--info);
+}
+
+.main-content {
+  padding-top: 28px;
+  padding-bottom: 56px;
+}
+
+.card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 22px;
+}
+
+.drop-zone {
+  border: 2px dashed var(--border);
+  border-radius: 12px;
+  padding: 32px 20px;
+  text-align: center;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+  background: rgba(15, 23, 42, 0.35);
+}
+
+.drop-zone:hover,
+.drop-zone.dragover {
+  border-color: var(--primary);
+  background: rgba(59, 130, 246, 0.08);
+}
+
+.drop-icon {
+  display: inline-block;
+  padding: 6px 12px;
+  border-radius: 8px;
+  background: rgba(59, 130, 246, 0.18);
+  color: #93c5fd;
+  font-weight: 700;
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  margin-bottom: 10px;
+}
+
+.drop-zone h2 {
+  margin: 0 0 6px;
+  font-size: 18px;
+}
+
+.drop-zone p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.selected-files {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.file-chip {
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 4px 12px;
+  font-size: 12px;
+  color: var(--text);
+}
+
+.upload-options {
+  margin-top: 18px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.xsd-picker {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.xsd-picker input {
+  color: var(--text);
+  font-size: 12px;
+}
+
+.actions-row {
+  display: flex;
+  gap: 10px;
+}
+
+.btn {
+  border: 1px solid transparent;
+  border-radius: 8px;
+  padding: 9px 16px;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s ease, opacity 0.15s ease;
+}
+
+.btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.btn-primary {
+  background: var(--primary);
+  color: #fff;
+}
+
+.btn-primary:hover:not(:disabled) {
+  background: var(--primary-hover);
+}
+
+.btn-secondary {
+  background: var(--surface-alt);
+  border-color: var(--border);
+  color: var(--text);
+}
+
+.btn-secondary:hover {
+  border-color: var(--primary);
+}
+
+.btn-ghost {
+  background: transparent;
+  border-color: var(--border);
+  color: var(--muted);
+}
+
+.btn-ghost:hover {
+  color: var(--text);
+}
+
+.samples-bar {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.btn-sample {
+  background: var(--surface-alt);
+  border-color: var(--border);
+  color: #cbd5e1;
+  padding: 6px 11px;
+  font-size: 12px;
+}
+
+.btn-sample:hover {
+  border-color: var(--info);
+  color: #fff;
+}
+
+.hidden {
+  display: none !important;
+}
+
+.error-banner {
+  margin-top: 18px;
+  padding: 14px 18px;
+  border-radius: 10px;
+  background: var(--err-bg);
+  border: 1px solid var(--err);
+  color: #fecaca;
+  font-size: 14px;
+}
+
+.results-section {
+  margin-top: 26px;
+}
+
+.kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 12px;
+}
+
+.kpi-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 14px 16px;
+}
+
+.kpi-label {
+  display: block;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.kpi-value {
+  display: block;
+  margin-top: 4px;
+  font-size: 26px;
+}
+
+.kpi-ok .kpi-value { color: var(--ok); }
+.kpi-warn .kpi-value { color: var(--warn); }
+.kpi-err .kpi-value { color: var(--err); }
+
+.toolbar {
+  margin-top: 20px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+
+.filter-group,
+.export-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.filter-btn {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--muted);
+  border-radius: 8px;
+  padding: 7px 12px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.filter-btn.active {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #fff;
+}
+
+.reports-container {
+  margin-top: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.report-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  overflow: hidden;
+}
+
+.report-header {
+  padding: 16px 20px;
+  background: var(--surface-alt);
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+
+.report-title-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.report-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.doc-tag {
+  font-size: 11px;
+  text-transform: uppercase;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: rgba(59, 130, 246, 0.2);
+  color: #93c5fd;
+  letter-spacing: 0.05em;
+}
+
+.status-badge {
+  font-size: 12px;
+  font-weight: 700;
+  padding: 5px 12px;
+  border-radius: 999px;
+}
+
+.status-aprovada {
+  background: var(--ok-bg);
+  color: #6ee7b7;
+  border: 1px solid rgba(16, 185, 129, 0.4);
+}
+
+.status-aprovada_com_alertas {
+  background: var(--warn-bg);
+  color: #fcd34d;
+  border: 1px solid rgba(245, 158, 11, 0.4);
+}
+
+.status-reprovada {
+  background: var(--err-bg);
+  color: #fca5a5;
+  border: 1px solid rgba(239, 68, 68, 0.4);
+}
+
+.summary-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 10px 16px;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+}
+
+.summary-item span {
+  display: block;
+  font-size: 11px;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.summary-item strong {
+  word-break: break-word;
+}
+
+.issues-list {
+  padding: 16px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.empty-issues {
+  color: #6ee7b7;
+  font-size: 14px;
+  padding: 6px 0;
+}
+
+.issue-card {
+  border: 1px solid var(--border);
+  border-left-width: 4px;
+  border-radius: 10px;
+  padding: 12px 14px;
+  background: rgba(15, 23, 42, 0.55);
+}
+
+.issue-critico { border-left-color: var(--err); }
+.issue-alerta { border-left-color: var(--warn); }
+.issue-info { border-left-color: var(--info); }
+
+.issue-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+  font-size: 12px;
+}
+
+.sev-pill {
+  font-weight: 700;
+  text-transform: uppercase;
+  padding: 2px 8px;
+  border-radius: 6px;
+  font-size: 11px;
+}
+
+.sev-critico { background: var(--err-bg); color: #fca5a5; }
+.sev-alerta { background: var(--warn-bg); color: #fcd34d; }
+.sev-info { background: var(--info-bg); color: #7dd3fc; }
+
+.issue-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: #cbd5e1;
+}
+
+.issue-loc {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: var(--muted);
+}
+
+.issue-msg {
+  margin: 0;
+  font-size: 14px;
+}
+
+.issue-diff {
+  margin-top: 6px;
+  font-size: 12px;
+  color: #cbd5e1;
+}
+
+.issue-suggestion {
+  margin-top: 6px;
+  font-size: 12px;
+  color: #93c5fd;
+}
+
+==> tests/test_api.py <==
+"""Testes dos endpoints FastAPI e entrega da interface Web."""
+
+from fastapi.testclient import TestClient
+
+from app.main import app
+from app.samples import NFE_WITH_ERRORS_XML, VALID_NFE_XML
+
+client = TestClient(app)
+
+
+def test_health_and_index():
+    health = client.get("/health")
+    assert health.status_code == 200
+    assert health.json() == {"status": "ok"}
+
+    index = client.get("/")
+    assert index.status_code == 200
+    assert "Revisor Automático de Notas Fiscais" in index.text
+
+
+def test_review_batch_endpoint():
+    response = client.post(
+        "/api/review",
+        files=[
+            ("files", ("valida.xml", VALID_NFE_XML.encode("utf-8"), "application/xml")),
+            ("files", ("erros.xml", NFE_WITH_ERRORS_XML.encode("utf-8"), "application/xml")),
+        ],
+    )
+    assert response.status_code == 200
+    data = response.json()
+    assert data["total_files"] == 2
+    assert data["approved_count"] == 1
+    assert data["rejected_count"] == 1
+    assert data["total_issues"] > 0
+
+
+def test_sample_endpoints():
+    resp = client.post("/api/review/sample/todos")
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["total_files"] == 3
+
+    missing = client.post("/api/review/sample/inexistente")
+    assert missing.status_code == 404
+
+==> tests/test_nfe_validator.py <==
+"""Testes das regras de validação estrutural, XSD, fiscal e matemática de NF-e/NFC-e."""
+
+from app.samples import NFE_WITH_ERRORS_XML, VALID_NFE_XML
+from app.validators import review_invoice_xml
+
+
+def test_valid_nfe_is_approved():
+    report = review_invoice_xml(VALID_NFE_XML.encode("utf-8"), filename="valida.xml")
+
+    assert report.document_type == "nfe"
+    assert report.status == "aprovada"
+    assert report.counts == {"critico": 0, "alerta": 0, "info": 0}
+    assert report.issues == []
+    assert report.summary.number == "123"
+    assert report.summary.total_value == "300.00"
+
+
+def test_nfe_with_errors_detects_key_cfop_crt_ncm_and_totals():
+    report = review_invoice_xml(NFE_WITH_ERRORS_XML.encode("utf-8"), filename="erros.xml")
+
+    assert report.document_type == "nfe"
+    assert report.status == "reprovada"
+    codes = {issue.code for issue in report.issues}
+
+    assert "NFE_SEM_PROTOCOLO" in codes
+    assert "NFE_AMBIENTE_HOMOLOGACAO" in codes
+    assert "NFE_CHAVE_DV_INVALIDO" in codes
+    assert "CNPJ_DESTINATÁRIO_INVALIDO" in codes
+    assert "ITEM_NCM_FORMATO_INVALIDO" in codes
+    assert "ITEM_CFOP_INTERESTADUAL_DIVERGENTE" in codes
+    assert "ITEM_CRT_NORMAL_COM_CSOSN" in codes
+    assert "ITEM_CALC_VPROD_DIVERGENTE" in codes
+    assert "TOTAL_VPROD_DIVERGENTE" in codes
+    assert "TOTAL_VNF_DIVERGENTE" in codes
+
+
+def test_malformed_xml_returns_syntax_error():
+    report = review_invoice_xml(b"<NFe><infNFe></NFe>", filename="quebrada.xml")
+
+    assert report.status == "reprovada"
+    assert report.document_type == "desconhecido"
+    assert [i.code for i in report.issues] == ["XML_SINTAXE_INVALIDA"]
+
+
+def test_unrecognized_xml_returns_document_error():
+    report = review_invoice_xml(b"<contrato><valor>100</valor></contrato>", filename="outro.xml")
+
+    assert report.status == "reprovada"
+    assert report.document_type == "desconhecido"
+    assert [i.code for i in report.issues] == ["DOCUMENTO_NAO_RECONHECIDO"]
+
+
+def test_nfce_without_dest_is_allowed():
+    nfce_xml = (
+        VALID_NFE_XML.replace("<mod>55</mod>", "<mod>65</mod>")
+        .replace(
+            "35261111222333000181550010000001231123456787",
+            "35261111222333000181650010000001231123456780",
+        )
+        .replace(
+            """      <dest>
+        <CNPJ>45997418000153</CNPJ>
+        <xNome>CLIENTE MODELO S/A</xNome>
+        <enderDest>
+          <UF>SP</UF>
+        </enderDest>
+      </dest>\n""",
+            "",
+        )
+    )
+    report = review_invoice_xml(nfce_xml.encode("utf-8"), filename="nfce.xml")
+
+    assert report.document_type == "nfce"
+    assert report.status == "aprovada"
+    assert report.issues == []
+
+
+def test_xsd_validation_reports_schema_violations():
+    minimal_xsd = b"""<?xml version="1.0" encoding="UTF-8"?>
+    <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
+               targetNamespace="http://www.portalfiscal.inf.br/nfe"
+               elementFormDefault="qualified">
+      <xs:element name="nfeProc">
+        <xs:complexType>
+          <xs:sequence>
+            <xs:element name="CampoObrigatorioInexistente" type="xs:string"/>
+          </xs:sequence>
+        </xs:complexType>
+      </xs:element>
+    </xs:schema>"""
+
+    report = review_invoice_xml(
+        VALID_NFE_XML.encode("utf-8"),
+        filename="valida.xml",
+        xsd_bytes=minimal_xsd,
+    )
+
+    assert report.status == "reprovada"
+    assert any(issue.code == "XSD_VIOLATION" for issue in report.issues)
+
+==> tests/test_nfse_validator.py <==
+"""Testes das regras de validação de NFS-e."""
+
+from app.samples import NFSE_WITH_ERRORS_XML
+from app.validators import review_invoice_xml
+
+VALID_NFSE_XML = """<?xml version="1.0" encoding="UTF-8"?>
+<CompNfse xmlns="http://www.abrasf.org.br/nfse.xsd">
+  <Nfse>
+    <InfNfse>
+      <Numero>500</Numero>
+      <CodigoVerificacao>XYZ987</CodigoVerificacao>
+      <DataEmissao>2026-11-30T11:00:00</DataEmissao>
+      <ValoresNfse>
+        <BaseCalculo>1000.00</BaseCalculo>
+        <Aliquota>5.00</Aliquota>
+        <ValorIss>50.00</ValorIss>
+        <ValorLiquidoNfse>950.00</ValorLiquidoNfse>
+      </ValoresNfse>
+      <PrestadorServico>
+        <IdentificacaoPrestador>
+          <Cnpj>11222333000181</Cnpj>
+        </IdentificacaoPrestador>
+        <RazaoSocial>CONSULTORIA LTDA</RazaoSocial>
+      </PrestadorServico>
+      <TomadorServico>
+        <IdentificacaoTomador>
+          <CpfCnpj><Cnpj>45997418000153</Cnpj></CpfCnpj>
+        </IdentificacaoTomador>
+        <RazaoSocial>TOMADOR S/A</RazaoSocial>
+      </TomadorServico>
+      <Servico>
+        <Valores>
+          <ValorServicos>1000.00</ValorServicos>
+          <ValorIss>50.00</ValorIss>
+          <IssRetido>1</IssRetido>
+          <ValorIssRetido>50.00</ValorIssRetido>
+          <ValorLiquidoNfse>950.00</ValorLiquidoNfse>
+        </Valores>
+        <ItemListaServico>01.07</ItemListaServico>
+        <Discriminacao>Desenvolvimento de software</Discriminacao>
+      </Servico>
+    </InfNfse>
+  </Nfse>
+</CompNfse>
+"""
+
+
+def test_valid_nfse_is_approved():
+    report = review_invoice_xml(VALID_NFSE_XML.encode("utf-8"), filename="nfse_ok.xml")
+
+    assert report.document_type == "nfse"
+    assert report.status == "aprovada"
+    assert report.issues == []
+    assert report.summary.total_value == "950.00"
+
+
+def test_nfse_with_math_errors_detects_iss_and_net_value():
+    report = review_invoice_xml(NFSE_WITH_ERRORS_XML.encode("utf-8"), filename="nfse_err.xml")
+
+    assert report.document_type == "nfse"
+    assert report.status == "reprovada"
+    codes = {issue.code for issue in report.issues}
+    assert "NFSE_CALC_ISS_DIVERGENTE" in codes
+    assert "NFSE_VALOR_LIQUIDO_DIVERGENTE" in codes

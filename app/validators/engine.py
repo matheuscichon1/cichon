@@ -38,7 +38,7 @@ def _build_summary(invoice: ParsedInvoice) -> InvoiceSummary:
         emitter_document=emitter_doc,
         recipient_name=invoice.recipient.name,
         recipient_document=recipient_doc,
-        items_count=len(invoice.items) if invoice.document_type != "nfse" else (1 if invoice.nfse_service else 0),
+        items_count=len(invoice.items) if invoice.document_type not in ("nfse", "nfse_nacional") else (1 if invoice.nfse_service else 0),
         total_value=format_money(invoice.totals.v_nf),
         has_protocol=invoice.has_protocol,
     )
@@ -76,9 +76,9 @@ def review_invoice_xml(
     if xsd_bytes is not None:
         issues.extend(validate_xsd(root, xsd_bytes))
 
-    if invoice.document_type in ("nfe", "nfce"):
+    if invoice.document_type == "nfe":
         issues.extend(validate_nfe(invoice))
-    elif invoice.document_type == "nfse":
+    elif invoice.document_type in ("nfse", "nfse_nacional"):
         issues.extend(validate_nfse(invoice))
 
     counts = {

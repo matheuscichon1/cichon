@@ -79,3 +79,71 @@ def test_sample_endpoints(auth_client):
 
     missing = auth_client.post("/api/review/sample/inexistente")
     assert missing.status_code == 404
+
+
+def test_import_json_endpoint():
+    sample_resp = client.post("/api/review/sample/nfe_valida")
+    assert sample_resp.status_code == 200
+    payload = sample_resp.text.encode("utf-8")
+
+    imported = client.post(
+        "/api/import/json",
+        files=[("file", ("relatorio.json", payload, "application/json"))],
+    )
+    assert imported.status_code == 200
+    data = imported.json()
+    assert data["total_files"] == 1
+    assert data["approved_count"] == 1
+
+    invalid = client.post(
+        "/api/import/json",
+        files=[("file", ("invalido.json", b"{not-json", "application/json"))],
+    )
+    assert invalid.status_code == 400
+
+
+def test_error_lookup_and_db_status():
+    found = client.get("/api/errors/564")
+    assert found.status_code == 200
+    assert found.json()["code"] == "564"
+
+    missing = client.get("/api/errors/CODIGO_INEXISTENTE_XYZ")
+    assert missing.status_code == 404
+
+    db_status = client.get("/api/db/status")
+    assert db_status.status_code == 200
+    assert db_status.json()["supabase_configured"] is False
+
+
+def test_legislation_and_friendly_errors():
+    all_ufs = client.get("/api/legislation")
+    assert all_ufs.status_code == 200
+    assert len(all_ufs.json()) == 27
+
+    sp = client.get("/api/legislation/SP")
+    assert sp.status_code == 200
+    assert sp.json()["uf"] == "SP"
+
+    invalid_uf = client.get("/api/legislation/XX")
+    assert invalid_uf.status_code == 404
+    body = invalid_uf.json()
+    assert "friendly_title" in body
+    assert "suggestion" in body
+
+
+def test_nfse_nacional_detection_and_kmmsys_branding():
+    index = client.get("/")
+    assert index.status_code == 200
+    assert "kmmsys" in index.text
+
+    nfse_nacional_xml = (
+        '<NFSe xmlns="http://www.sped.fazenda.gov.br/nfse">'
+        "<infNFSe><nNFSe>100</nNFSe></infNFSe>"
+        "</NFSe>"
+    )
+    resp = client.post(
+        "/api/review",
+        files=[("files", ("nacional.xml", nfse_nacional_xml.encode("utf-8"), "application/xml"))],
+    )
+    assert resp.status_code == 200
+    assert resp.json()["reports"][0]["document_type"] == "nfse_nacional"

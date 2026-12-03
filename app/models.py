@@ -6,7 +6,7 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 Severity = Literal["critico", "alerta", "info"]
-DocumentType = Literal["nfe", "nfce", "nfse", "desconhecido"]
+DocumentType = Literal["nfe", "nfse", "nfse_nacional", "desconhecido"]
 ReviewStatus = Literal["aprovada", "aprovada_com_alertas", "reprovada"]
 IssueCategory = Literal["estrutura", "schema", "identificacao", "fiscal", "calculo"]
 

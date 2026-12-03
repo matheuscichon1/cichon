@@ -27,8 +27,80 @@ def _parse_nfse_party(element: etree._Element | None) -> PartyInfo:
     )
 
 
+def _parse_sigiss_nfse(root: etree._Element, nf: etree._Element, filename: str) -> ParsedInvoice:
+    """Extrai os campos de NFS-e no layout SIGISS-WEB (<NFES><notafiscal_lote><notafiscal>)."""
+    doc_prest = find_text(nf, "cnpj_cpf_prestador")
+    doc_dest = find_text(nf, "cnpj_cpf_destinatario")
+    v_serv = find_decimal(nf, "valor_servico")
+    v_ded = find_decimal(nf, "deducao", default=ZERO) or ZERO
+    v_pis = find_decimal(nf, "valor_pis", default=ZERO) or ZERO
+    v_cofins = find_decimal(nf, "valor_cofins", default=ZERO) or ZERO
+    v_inss = find_decimal(nf, "valor_inss", default=ZERO) or ZERO
+    v_ir = find_decimal(nf, "valor_irrf", default=ZERO) or ZERO
+    v_csll = find_decimal(nf, "valor_csll", default=ZERO) or ZERO
+    v_iss = find_decimal(nf, "valor_iss", default=ZERO) or ZERO
+    aliq_iss = find_decimal(nf, "aliq_iss")
+    v_nf = find_decimal(nf, "valor_nf") or v_serv or ZERO
+    iss_ret_raw = (find_text(nf, "iss_retido") or "").upper()
+    iss_retido = "1" if iss_ret_raw in {"S", "1", "SIM"} else "2"
+
+    service = NfseService(
+        item_lista_servico=find_text(nf, "id_codigo_servico"),
+        discriminacao=find_text(nf, "descricao"),
+        valor_servicos=v_serv,
+        valor_deducoes=v_ded,
+        valor_pis=v_pis,
+        valor_cofins=v_cofins,
+        valor_inss=v_inss,
+        valor_ir=v_ir,
+        valor_csll=v_csll,
+        iss_retido=iss_retido,
+        valor_iss=v_iss,
+        valor_iss_retido=v_iss if iss_retido == "1" else ZERO,
+        aliquota=aliq_iss,
+        base_calculo=(v_serv - v_ded) if v_serv is not None else None,
+        valor_liquido=v_nf,
+    )
+
+    return ParsedInvoice(
+        document_type="nfse",
+        filename=filename,
+        access_key=find_text(nf, "codigo"),
+        number=find_text(nf, "numero_nf"),
+        series=find_text(nf, "serie"),
+        issue_date=find_text(nf, "data_emissao"),
+        emitter=PartyInfo(
+            cnpj=doc_prest if doc_prest and len(doc_prest) == 14 else None,
+            cpf=doc_prest if doc_prest and len(doc_prest) == 11 else None,
+            name=find_text(nf, "razao_social_prestador"),
+            uf=find_text(nf, "uf_prestador"),
+            im=find_text(nf, "im_prestador"),
+        ),
+        recipient=PartyInfo(
+            cnpj=doc_dest if doc_dest and len(doc_dest) == 14 else None,
+            cpf=doc_dest if doc_dest and len(doc_dest) == 11 else None,
+            name=find_text(nf, "razao_social_destinatario"),
+            uf=find_text(nf, "uf_destinatario"),
+            im=find_text(nf, "im_destinatario"),
+        ),
+        totals=TaxTotals(
+            v_prod=v_serv or ZERO,
+            v_pis=v_pis,
+            v_cofins=v_cofins,
+            v_nf=v_nf,
+        ),
+        nfse_service=service,
+        has_protocol=bool(find_text(nf, "codigo")),
+        namespaces=collect_namespaces(root),
+    )
+
+
 def parse_nfse_xml(root: etree._Element, filename: str) -> ParsedInvoice:
     """Extrai os campos normalizados de um XML de NFS-e."""
+    sigiss_nf = find_descendant(root, "notafiscal")
+    if sigiss_nf is not None:
+        return _parse_sigiss_nfse(root, sigiss_nf, filename)
+
     inf_nfse = find_descendant(root, "InfNfse", "infNFSe")
     prestador = find_descendant(root, "PrestadorServico", "Prestador", "emit")
     tomador = find_descendant(root, "TomadorServico", "Tomador", "toma")
