@@ -4,11 +4,17 @@ from __future__ import annotations
 
 import os
 import time
+import urllib.parse
 from typing import Any
+
+import httpx
+from lxml import html
 
 import httpx
 
 from app.auth.db import get_conn
+from app.data.fiscal_tables import search_cfop, search_ncm, search_nfse_services, search_reforma
+from app.scrapers.sefaz_scraper import list_technical_notes
 from app.data.fiscal_tables import search_reforma
 from app.scrapers.sefaz_scraper import list_technical_notes
 
@@ -313,6 +319,42 @@ def _ask_gemini(question: str, context_blocks: list[str]) -> str | None:
         return None
 
 
+def _search_web_legislation(question: str, limit: int = 3) -> list[dict[str, str]]:
+    """Busca referências na web priorizando portais oficiais e legislação vigente."""
+    query = f"{question.strip()} legislação fiscal Brasil gov.br planalto sefaz"
+    url = f"https://html.duckduckgo.com/html/?q={urllib.parse.quote_plus(query)}"
+    headers = {
+        "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+    }
+    results: list[dict[str, str]] = []
+    try:
+        with httpx.Client(follow_redirects=True, timeout=6, headers=headers) as client:
+            resp = client.get(url)
+            resp.raise_for_status()
+        tree = html.fromstring(resp.text)
+        for node in tree.xpath("//div[contains(@class, 'result')]")[:10]:
+            title_el = node.xpath(".//a[contains(@class, 'result__a')]")
+            snippet_el = node.xpath(".//*[contains(@class, 'result__snippet')]")
+            if not title_el:
+                continue
+            title = " ".join(title_el[0].text_content().split())
+            href = title_el[0].get("href") or ""
+            snippet = " ".join(snippet_el[0].text_content().split()) if snippet_el else ""
+            if not title or not href:
+                continue
+            is_official = any(dom in href.lower() for dom in ("gov.br", "planalto.gov.br", "fazenda", "confaz", "receita"))
+            results.append({
+                "title": title,
+                "url": href,
+                "snippet": snippet,
+                "official": "1" if is_official else "0",
+            })
+        results.sort(key=lambda r: r["official"], reverse=True)
+        return results[:limit]
+    except Exception:
+        return []
+
+
 def answer_fiscal_question(question: str) -> dict[str, Any]:
     """Responde perguntas fiscais usando FAQs, Notas Técnicas, cClassTrib e Gemini (se configurado)."""
     q = question.strip().lower()
@@ -337,6 +379,14 @@ def answer_fiscal_question(question: str) -> dict[str, Any]:
 
     nt_matches = list_technical_notes(query=q, limit=3)
     reforma_matches = search_reforma(query=q)[:3]
+    cfop_matches = search_cfop(query=q)[:2]
+    nfse_matches = search_nfse_services(query=q)[:2]
+    ncm_matches = (
+        search_ncm(query=q, use_live_api=False).get("items", [])[:2]
+        if (any(t.isdigit() and len(t) >= 4 for t in tokens) or "ncm" in q)
+        else []
+    )
+    web_matches = _search_web_legislation(question, limit=3)
 
     context_blocks: list[str] = []
     for m in top_matches:
@@ -351,6 +401,15 @@ def answer_fiscal_question(question: str) -> dict[str, Any]:
         context_blocks.append(
             f"[cClassTrib {r.get('cClassTrib', '')} | CST {r.get('cst', '')}] {r.get('operacao', '')} | Base legal: {r.get('base_legal', '')}"
         )
+    for c in cfop_matches:
+        context_blocks.append(f"[CFOP {c['code']}] ({c['type']}) {c['description']}")
+    for s in nfse_matches:
+        context_blocks.append(f"[NFS-e {s['code']}] (NBS {s['nbs']} | cIndOp {s['cIndOp']}) {s['description']}")
+    for n in ncm_matches:
+        context_blocks.append(f"[NCM {n['code']}] {n['description']}")
+    for w in web_matches:
+        tag = "Legislação/Oficial" if w["official"] == "1" else "Web"
+        context_blocks.append(f"[{tag}] {w['title']}: {w['snippet']} | Fonte: {w['url']}")
 
     gemini_answer = _ask_gemini(question, context_blocks)
     if gemini_answer:
@@ -359,7 +418,7 @@ def answer_fiscal_question(question: str) -> dict[str, Any]:
             "matches": top_matches,
         }
 
-    if not top_matches and not nt_matches and not reforma_matches:
+    if not top_matches and not nt_matches and not reforma_matches and not cfop_matches and not nfse_matches and not ncm_matches and not web_matches:
         return {
             "answer": (
                 "Não encontrei uma correspondência exata na base local. "
@@ -370,6 +429,18 @@ def answer_fiscal_question(question: str) -> dict[str, Any]:
         }
 
     parts: list[str] = []
+    for c in cfop_matches:
+        parts.append(f"**CFOP {c['code']}** ({c['type']}): {c['description']}")
+    for s in nfse_matches:
+        parts.append(f"**Serviço NFS-e {s['code']}** (NBS `{s['nbs']}` | cIndOp `{s['cIndOp']}`): {s['description']}")
+    for n in ncm_matches:
+        parts.append(f"**NCM {n['code']}**: {n['description']}")
+    if web_matches:
+        web_lines = [
+            f"- **{'[Oficial] ' if w['official'] == '1' else ''}{w['title']}**: {w['snippet']} ({w['url']})"
+            for w in web_matches
+        ]
+        parts.append("**Fontes na Web & Legislação Vigente:**\n" + "\n".join(web_lines))
     if top_matches:
         best = top_matches[0]
         legal = best.get("legal_basis") or "Ajuste SINIEF 07/05 / Manual de Orientação do Contribuinte (MOC)"
