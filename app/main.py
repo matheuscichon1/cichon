@@ -15,6 +15,7 @@ from app.auth.routes import router as auth_router
 from app.dependencies import get_optional_user_id
 from app.routers.ai import router as ai_router
 from app.routers.dashboard import router as dashboard_router
+from app.routers.enterprise import router as enterprise_router
 from app.routers.fiscal_tables import router as fiscal_tables_router
 from app.routers.review import router as review_router
 from app.scrapers.faq_scraper import run_faq_scraper
@@ -76,6 +77,7 @@ elif STATIC_DIR.exists():
 app.include_router(auth_router)
 app.include_router(review_router)
 app.include_router(dashboard_router)
+app.include_router(enterprise_router)
 app.include_router(ai_router)
 app.include_router(fiscal_tables_router)
 

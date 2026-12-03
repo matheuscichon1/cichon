@@ -1,9 +1,15 @@
 """Rotas de revisão de XMLs de NF-e, NFC-e e NFS-e."""
 
+import csv
+import io
+import zipfile
+
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi.responses import Response
 
 from app.dependencies import require_current_user
 from app.models import BatchReviewReport
+from app.parsers import parse_invoice_xml
 from app.samples import SAMPLES
 from app.storage import save_batch_report
 from app.validators import review_batch
@@ -39,7 +45,23 @@ async def review_uploaded_xmls(
                 status_code=413,
                 detail=f"O arquivo '{upload.filename or 'sem_nome'}' excede o limite de 10 MB.",
             )
-        loaded_files.append((upload.filename or "nota.xml", content))
+        fname = upload.filename or "nota.xml"
+        if fname.lower().endswith(".zip"):
+            try:
+                with zipfile.ZipFile(io.BytesIO(content)) as zf:
+                    for info in zf.infolist():
+                        if info.is_dir() or not info.filename.lower().endswith(".xml"):
+                            continue
+                        if info.file_size > MAX_FILE_BYTES:
+                            continue
+                        loaded_files.append((info.filename, zf.read(info.filename)))
+            except zipfile.BadZipFile:
+                raise HTTPException(status_code=400, detail=f"Arquivo ZIP inválido: '{fname}'.")
+        else:
+            loaded_files.append((fname, content))
+
+    if not loaded_files:
+        raise HTTPException(status_code=400, detail="Nenhum arquivo XML válido encontrado no envio.")
 
     report = review_batch(loaded_files, xsd_bytes=xsd_bytes)
     save_batch_report(user_id, report)
@@ -68,3 +90,100 @@ def review_sample(
     report = review_batch([(filename, xml.encode("utf-8"))])
     save_batch_report(user_id, report)
     return report
+
+
+@router.post("/export-csv")
+def export_review_csv(
+    report: BatchReviewReport,
+    _user_id: int = Depends(require_current_user),
+) -> Response:
+    """Exporta o relatório consolidado de revisão em formato CSV."""
+    buf = io.StringIO()
+    writer = csv.writer(buf, delimiter=";")
+    writer.writerow(["Arquivo", "Tipo", "Status", "Código", "Severidade", "Categoria", "Localização", "Mensagem", "Sugestão"])
+    for doc in report.reports:
+        if not doc.issues:
+            writer.writerow([doc.filename, doc.document_type, doc.status, "", "", "", "", "Sem inconsistências", ""])
+        else:
+            for issue in doc.issues:
+                writer.writerow([
+                    doc.filename,
+                    doc.document_type,
+                    doc.status,
+                    issue.code,
+                    issue.severity,
+                    issue.category,
+                    issue.location or "",
+                    issue.message,
+                    issue.suggestion or "",
+                ])
+    return Response(
+        content=buf.getvalue().encode("utf-8-sig"),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="relatorio_revisao_fiscal.csv"'},
+    )
+
+
+@router.post("/tax-audit")
+async def tax_audit_xml(
+    file: UploadFile = File(..., description="XML de NF-e, NFC-e ou NFS-e para auditoria tributária"),
+    _user_id: int = Depends(require_current_user),
+):
+    """Revisor Tributário: analisa carga tributária efetiva, impostos por item e alertas fiscais."""
+    content = await file.read()
+    if len(content) > MAX_FILE_BYTES:
+        raise HTTPException(status_code=413, detail="Arquivo excede o limite de 10 MB.")
+
+    invoice = parse_invoice_xml(content, filename=file.filename or "nota.xml")
+    total_nf = float(invoice.totals.v_nf or 0)
+    icms = float(invoice.totals.v_icms or 0)
+    ipi = float(invoice.totals.v_ipi or 0)
+    pis = float(invoice.totals.v_pis or 0)
+    cofins = float(invoice.totals.v_cofins or 0)
+    iss = float(invoice.totals.v_iss or 0)
+    total_tributos = round(icms + ipi + pis + cofins + iss, 2)
+    carga_efetiva = round((total_tributos / total_nf) * 100, 2) if total_nf > 0 else 0.0
+
+    items_audit = []
+    for item in invoice.items:
+        v_prod = float(item.v_prod or 0)
+        item_taxes = round(
+            float(item.v_icms or 0) + float(item.v_ipi or 0) + float(item.v_pis or 0) + float(item.v_cofins or 0),
+            2,
+        )
+        alerts = []
+        if not item.ncm or len(item.ncm.strip()) != 8:
+            alerts.append("NCM ausente ou diferente de 8 dígitos")
+        if not item.cfop or len(item.cfop.strip()) != 4:
+            alerts.append("CFOP ausente ou inválido")
+        if v_prod > 0 and item_taxes == 0 and (item.cst_icms or "") not in ("40", "41", "50", "60", "102", "103", "300", "400", "500"):
+            alerts.append("Item sem destaque de tributos para CST/CSOSN informado")
+
+        items_audit.append({
+            "number": item.number,
+            "description": item.description,
+            "ncm": item.ncm,
+            "cfop": item.cfop,
+            "cst_csosn": item.cst_icms or item.csosn,
+            "v_prod": v_prod,
+            "tributos_item": item_taxes,
+            "alerts": alerts,
+        })
+
+    return {
+        "filename": invoice.filename,
+        "document_type": invoice.document_type,
+        "emitter": invoice.emitter.name if invoice.emitter else None,
+        "total_nf": total_nf,
+        "total_tributos": total_tributos,
+        "carga_tributaria_efetiva_pct": carga_efetiva,
+        "impostos": {
+            "icms": icms,
+            "ipi": ipi,
+            "pis": pis,
+            "cofins": cofins,
+            "iss": iss,
+        },
+        "items_count": len(items_audit),
+        "items": items_audit,
+    }

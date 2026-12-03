@@ -119,7 +119,7 @@ export function ReviewerTab() {
         >
           <UploadCloud size={36} />
           <p>
-            <strong>Arraste seus arquivos XML aqui</strong> ou clique para selecionar
+            <strong>Arraste seus arquivos XML ou ZIP aqui</strong> ou clique para selecionar
           </p>
           <span className="muted small">
             {files.length > 0
