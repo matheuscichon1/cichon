@@ -68,32 +68,34 @@ export function AdminTab() {
                 </div>
               </div>
             )}
-            <div className="doc-title-row" style={{ marginTop: '12px' }}>
-              <Users size={18} />
-              <h4>Usuários Cadastrados ({users.length})</h4>
-            </div>
-            <div className="table-wrap" style={{ marginTop: '8px' }}>
-              <table className="data-table">
-                <thead>
-                  <tr>
-                    <th>ID</th>
-                    <th>Nome</th>
-                    <th>E-mail</th>
-                    <th>Empresa</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {users.map((u) => (
-                    <tr key={u.id}>
-                      <td>{u.id}</td>
-                      <td>{u.name}</td>
-                      <td>{u.email}</td>
-                      <td>{u.company || '-'}</td>
+            <details style={{ marginTop: '12px' }}>
+              <summary style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '8px', fontWeight: 600 }}>
+                <Users size={18} />
+                <span>Usuários Cadastrados ({users.length})</span>
+              </summary>
+              <div className="table-wrap" style={{ marginTop: '10px' }}>
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>ID</th>
+                      <th>Nome</th>
+                      <th>E-mail</th>
+                      <th>Empresa</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody>
+                    {users.map((u) => (
+                      <tr key={u.id}>
+                        <td>{u.id}</td>
+                        <td>{u.name}</td>
+                        <td>{u.email}</td>
+                        <td>{u.company || '-'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </details>
           </>
         )}
       </div>
