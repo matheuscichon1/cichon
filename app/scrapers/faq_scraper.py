@@ -576,38 +576,33 @@ def answer_fiscal_question(question: str) -> dict[str, Any]:
         }
 
     parts: list[str] = []
+    sources: list[tuple[str, str]] = []
+
+    if top_matches:
+        best = top_matches[0]
+        parts.append(f"**{best['code']} — {best['title']}**\n\n{best['description']}\n\n**Solução recomendada:** {best['solution']}")
+        if best.get("source_url"):
+            sources.append((best["code"], best["source_url"]))
+
     for c in cfop_matches:
         parts.append(f"**CFOP {c['code']}** ({c['type']}): {c['description']}")
     for s in nfse_matches:
         parts.append(f"**Serviço NFS-e {s['code']}** (NBS `{s['nbs']}` | cIndOp `{s['cIndOp']}`): {s['description']}")
     for n in ncm_matches:
         parts.append(f"**NCM {n['code']}**: {n['description']}")
-    if web_matches:
-        web_lines = [
-            f"- **{'[Oficial] ' if w['official'] == '1' else ''}{w['title']}**: {w['snippet']} ({w['url']})"
-            for w in web_matches
-        ]
-        parts.append("**Fontes na Web & Legislação Vigente:**\n" + "\n".join(web_lines))
-    if top_matches:
-        best = top_matches[0]
-        legal = best.get("legal_basis") or "Ajuste SINIEF 07/05 / Manual de Orientação do Contribuinte (MOC)"
-        source = best.get("source_url") or "https://www.nfe.fazenda.gov.br/portal/principal.aspx"
-        parts.append(
-            f"**{best['code']} — {best['title']}**\n\n"
-            f"{best['description']}\n\n"
-            f"**Solução recomendada:** {best['solution']}\n\n"
-            f"**Base legal:** {legal}\n"
-            f"**Fonte oficial:** {source}"
-        )
-    if nt_matches:
-        nt = nt_matches[0]
-        parts.append(f"**Nota Técnica relacionada:** {nt.get('title', '')} ({nt.get('url', '')})")
-    if reforma_matches:
-        r = reforma_matches[0]
-        parts.append(
-            f"**cClassTrib relacionado:** `{r.get('cClassTrib', '')}` (CST `{r.get('cst', '')}`) — "
-            f"{r.get('operacao', '')} | Base legal: {r.get('base_legal', '')}"
-        )
+    for r in reforma_matches:
+        parts.append(f"**cClassTrib `{r.get('cClassTrib', '')}` (CST `{r.get('cst', '')}`):** {r.get('operacao', '')}")
+    for nt in nt_matches:
+        parts.append(f"**{nt.get('code', 'Nota Técnica')}:** {nt.get('title', '')}")
+        if nt.get("url"):
+            sources.append((nt.get("code", "Nota Técnica"), nt["url"]))
+    for w in web_matches:
+        sources.append((w["title"], w["url"]))
+
+    if sources:
+        unique_sources = list(dict.fromkeys(sources))
+        src_lines = [f"- [{title}]({url})" for title, url in unique_sources[:5]]
+        parts.append("**Fontes consultadas:**\n" + "\n".join(src_lines))
 
     return {
         "answer": "\n\n".join(parts),
