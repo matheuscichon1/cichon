@@ -16,16 +16,18 @@ export function DashboardTab() {
   const [notes, setNotes] = useState<TechnicalNote[]>([]);
   const [category, setCategory] = useState('ALL');
   const [query, setQuery] = useState('');
+  const [days, setDays] = useState(0);
+  const [docType, setDocType] = useState('ALL');
   const [loading, setLoading] = useState(true);
   const [scraping, setScraping] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  async function loadData(cat = category, q = query) {
+  async function loadData(cat = category, q = query, d = days, dt = docType) {
     setLoading(true);
     setError(null);
     try {
       const [sumRes, notesRes] = await Promise.all([
-        api.dashboard.summary(),
+        fetch(`/api/dashboard/summary?days=${d}&doc_type=${encodeURIComponent(dt)}`).then((r) => r.json()),
         api.dashboard.technicalNotes(cat, q),
       ]);
       setSummary(sumRes);
@@ -58,17 +60,47 @@ export function DashboardTab() {
       <div className="section-header">
         <div>
           <h2>Dashboard Fiscal</h2>
-          <p>Visão geral das revisões e comunicados da SEFAZ / Comitê IBS-CBS</p>
+          <p>Visão geral das revisões e comunicados da SEFAZ / Comitê IBS-CBS • Raspador automático: 2h em 2h</p>
         </div>
-        <button
-          type="button"
-          className="btn btn-secondary"
+        <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+          <select
+            value={days}
+            onChange={(e) => {
+              const next = Number(e.target.value);
+              setDays(next);
+              void loadData(category, query, next, docType);
+            }}
+            aria-label="Período"
+          >
+            <option value={0}>Todo o período</option>
+            <option value={1}>Últimas 24h</option>
+            <option value={7}>Últimos 7 dias</option>
+            <option value={30}>Últimos 30 dias</option>
+          </select>
+          <select
+            value={docType}
+            onChange={(e) => {
+              const next = e.target.value;
+              setDocType(next);
+              void loadData(category, query, days, next);
+            }}
+            aria-label="Tipo de documento"
+          >
+            <option value="ALL">Todos os tipos</option>
+            <option value="nfe">NF-e</option>
+            <option value="nfce">NFC-e</option>
+            <option value="nfse">NFS-e</option>
+          </select>
+          <button
+            type="button"
+            className="btn btn-secondary"
           onClick={handleRunScraper}
           disabled={scraping}
         >
           <RefreshCw size={16} className={scraping ? 'spin' : ''} />
           {scraping ? 'Atualizando SEFAZ...' : 'Atualizar Notas Técnicas'}
         </button>
+        </div>
       </div>
 
       {error && <div className="alert alert-error">{error}</div>}

@@ -1,6 +1,7 @@
 """Rotas de dashboard, notas técnicas da SEFAZ e scrapers."""
 
 import re
+import time
 from urllib.parse import urljoin
 import urllib.request
 
@@ -17,9 +18,22 @@ router = APIRouter(prefix="/api", tags=["Dashboard e Scrapers"])
 
 
 @router.get("/dashboard/summary")
-def dashboard_summary(user_id: int = Depends(require_current_user)):
-    """Retorna o resumo das notas analisadas e das notas técnicas da SEFAZ."""
-    return get_dashboard_summary(user_id)
+def dashboard_summary(
+    days: int = 0,
+    doc_type: str = "ALL",
+    user_id: int = Depends(require_current_user),
+):
+    """Retorna o resumo das notas analisadas (com filtros opcionais) e notas técnicas da SEFAZ."""
+    summary = get_dashboard_summary(user_id)
+    recent = summary.get("recent_reviews", [])
+    if days > 0:
+        cutoff = time.time() - (days * 86400)
+        recent = [r for r in recent if float(r.get("created_at") or 0) >= cutoff]
+    if doc_type and doc_type != "ALL":
+        recent = [r for r in recent if str(r.get("document_type", "")).lower() == doc_type.lower()]
+    summary["recent_reviews"] = recent
+    summary["scraper_interval_seconds"] = 7200
+    return summary
 
 
 @router.get("/technical-notes")
