@@ -495,6 +495,28 @@ def _search_web_legislation(question: str, limit: int = 3) -> list[dict[str, str
         if any(t in item["keywords"] or t in item["title"].lower() for t in q_tokens):
             results.append({k: v for k, v in item.items() if k != "keywords"})
 
+    # Método gratuito 2: LexML Brasil (Portal oficial de legislação brasileira - SRU)
+    try:
+        lex_url = f"https://www.lexml.gov.br/busca/SRU?operation=searchRetrieve&version=1.1&maximumRecords=3&query={urllib.parse.quote_plus(question.strip())}"
+        with httpx.Client(follow_redirects=True, timeout=3) as client:
+            lex_resp = client.get(lex_url)
+            if lex_resp.status_code == 200 and "<srw:record>" in lex_resp.text:
+                from lxml import etree
+
+                root = etree.fromstring(lex_resp.content)
+                for rec in root.xpath("//*[local-name()='recordData']")[:3]:
+                    titles = rec.xpath(".//*[local-name()='title']/text()")
+                    urns = rec.xpath(".//*[local-name()='urn']/text()")
+                    if titles and urns:
+                        results.append({
+                            "title": f"LexML: {titles[0][:120]}",
+                            "url": f"https://www.lexml.gov.br/urn/{urns[0]}",
+                            "snippet": "Legislação oficial indexada no LexML Brasil.",
+                            "official": "1",
+                        })
+    except Exception:
+        pass
+
     results.sort(key=lambda r: r["official"], reverse=True)
     return results[:limit]
 
