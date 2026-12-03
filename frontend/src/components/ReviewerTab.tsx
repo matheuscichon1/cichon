@@ -1,6 +1,7 @@
 import { useRef, useState, type DragEvent } from 'react';
 import {
   AlertTriangle,
+  Bot,
   Calculator,
   CheckCircle2,
   Download,
@@ -42,6 +43,8 @@ export function ReviewerTab() {
     }>;
   } | null>(null);
   const [splitLoading, setSplitLoading] = useState(false);
+  const [aiExplanation, setAiExplanation] = useState<string | null>(null);
+  const [aiLoading, setAiLoading] = useState(false);
 
   async function handleSimulateSplitPayment(file: File | undefined) {
     if (!file) return;
@@ -252,7 +255,36 @@ export function ReviewerTab() {
             >
               <Printer size={15} /> Espelho PDF
             </button>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              disabled={aiLoading}
+              onClick={async () => {
+                setAiLoading(true);
+                try {
+                  const res = await fetch('/api/ai/explain-review', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(report),
+                  });
+                  if (res.ok) {
+                    const data = await res.json();
+                    setAiExplanation(data.explanation || '');
+                  }
+                } finally {
+                  setAiLoading(false);
+                }
+              }}
+            >
+              <Bot size={15} /> {aiLoading ? 'Analisando...' : 'Explicar Erros com IA'}
+            </button>
           </div>
+          {aiExplanation && (
+            <div className="panel" style={{ marginBottom: '14px', whiteSpace: 'pre-wrap' }}>
+              <strong>Plano de Ação (IA Fiscal):</strong>
+              <p className="small" style={{ marginTop: '6px' }}>{aiExplanation}</p>
+            </div>
+          )}
           <div className="kpi-grid">
             <div className="kpi-card">
               <div className="kpi-icon neutral">
