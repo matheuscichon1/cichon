@@ -1,6 +1,7 @@
 import { useRef, useState, type DragEvent } from 'react';
 import {
   AlertTriangle,
+  Calculator,
   CheckCircle2,
   FileCode2,
   Info,
@@ -25,6 +26,35 @@ export function ReviewerTab() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [report, setReport] = useState<BatchReviewReport | null>(null);
+  const [splitSim, setSplitSim] = useState<{
+    filename: string;
+    base_value: number;
+    projections: Array<{
+      year: number;
+      cbs_rate: number;
+      ibs_rate: number;
+      cbs_value: number;
+      ibs_value: number;
+      split_payment_retido: number;
+      valor_liquido_recebido: number;
+    }>;
+  } | null>(null);
+  const [splitLoading, setSplitLoading] = useState(false);
+
+  async function handleSimulateSplitPayment(file: File | undefined) {
+    if (!file) return;
+    setSplitLoading(true);
+    try {
+      const form = new FormData();
+      form.append('file', file);
+      const res = await fetch('/api/reforma/simulate-xml', { method: 'POST', body: form });
+      if (res.ok) {
+        setSplitSim(await res.json());
+      }
+    } finally {
+      setSplitLoading(false);
+    }
+  }
 
   const xmlInputRef = useRef<HTMLInputElement>(null);
   const xsdInputRef = useRef<HTMLInputElement>(null);
@@ -280,6 +310,55 @@ export function ReviewerTab() {
           </div>
         </div>
       )}
+
+      <div className="panel" style={{ marginTop: '16px' }}>
+        <div className="doc-title-row">
+          <Calculator size={20} />
+          <h3>Revisor Split Payment &amp; Transição IBS/CBS (por XML)</h3>
+        </div>
+        <p className="muted small" style={{ marginTop: '6px' }}>
+          Simule a retenção de IBS/CBS via Split Payment (2026–2033) diretamente sobre um XML.
+        </p>
+        <input
+          type="file"
+          accept=".xml"
+          style={{ marginTop: '10px' }}
+          onChange={(e) => handleSimulateSplitPayment(e.target.files?.[0])}
+        />
+        {splitLoading && <p className="muted small">Calculando projeção...</p>}
+        {splitSim && (
+          <div style={{ marginTop: '14px' }}>
+            <p className="small">
+              <strong>{splitSim.filename}</strong> • Valor base:{' '}
+              <strong>R$ {splitSim.base_value.toFixed(2)}</strong>
+            </p>
+            <div className="table-wrap" style={{ marginTop: '8px' }}>
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>Ano</th>
+                    <th>CBS</th>
+                    <th>IBS</th>
+                    <th>Split Payment Retido</th>
+                    <th>Líquido Recebido</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {splitSim.projections.map((p) => (
+                    <tr key={p.year}>
+                      <td><strong>{p.year}</strong></td>
+                      <td>R$ {p.cbs_value.toFixed(2)} ({p.cbs_rate}%)</td>
+                      <td>R$ {p.ibs_value.toFixed(2)} ({p.ibs_rate}%)</td>
+                      <td><strong>R$ {p.split_payment_retido.toFixed(2)}</strong></td>
+                      <td>R$ {p.valor_liquido_recebido.toFixed(2)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+      </div>
     </div>
   );
 }

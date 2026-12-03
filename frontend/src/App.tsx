@@ -115,8 +115,16 @@ export function App() {
           <button
             type="button"
             className="btn btn-secondary btn-sm"
+            onClick={() => setActiveTab('admin')}
+            title="Painel Admin"
+          >
+            <ShieldCheck size={15} />
+          </button>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
             onClick={() => void handleLogout()}
-            title="Sair"
+            title="Ir para Login / Sair"
           >
             <LogOut size={15} />
           </button>

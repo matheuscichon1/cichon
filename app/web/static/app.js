@@ -189,7 +189,6 @@ clearBtn.addEventListener("click", () => {
   currentBatch = null;
 });
 
-<<<<<<< HEAD
 async function submitReview() {
   if (selectedFiles.length === 0) return;
   clearError();
@@ -223,18 +222,8 @@ async function submitReview() {
   } finally {
     reviewBtn.disabled = selectedFiles.length === 0;
     reviewBtn.textContent = "Revisar XMLs";
-=======
-reviewBtn.addEventListener("click", async () => {
-  if (!selectedFiles.length) return;
-  hideError();
-  const formData = new FormData();
-  selectedFiles.forEach((file) => formData.append("files", file));
-  if (xsdInput.files && xsdInput.files[0]) {
-    formData.append("xsd", xsdInput.files[0]);
->>>>>>> 2908841 (wip: salvar trabalho local antes de sincronizar)
   }
   try {
-<<<<<<< HEAD
     const response = await fetch(`/api/review/sample/${encodeURIComponent(sampleId)}`, {
       method: "POST",
     });
@@ -242,13 +231,6 @@ reviewBtn.addEventListener("click", async () => {
       if (redirectToLoginIfUnauthorized(response)) return;
       const payload = await response.json().catch(() => ({}));
       throw new Error(payload.detail || `Erro HTTP ${response.status}`);
-=======
-    const res = await fetch("/api/review", { method: "POST", body: formData });
-    const data = await res.json();
-    if (!res.ok) {
-      showError(data);
-      return;
->>>>>>> 2908841 (wip: salvar trabalho local antes de sincronizar)
     }
     renderBatch(data);
   } catch {
