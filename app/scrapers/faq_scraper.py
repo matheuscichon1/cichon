@@ -409,8 +409,61 @@ def _ask_gemini(question: str, context_blocks: list[str]) -> str | None:
         return None
 
 
+OFFICIAL_LEGISLATION_INDEX: list[dict[str, str]] = [
+    {
+        "keywords": "ibs cbs reforma tributaria lc 214 cclasstrib cindop split payment",
+        "title": "Lei Complementar nº 214/2025 — Institui IBS, CBS e Imposto Seletivo",
+        "url": "https://www.planalto.gov.br/ccivil_03/leis/lcp/Lcp214.htm",
+        "snippet": "Regulamenta a Reforma Tributária do Consumo (IBS, CBS, IS, regimes específicos e Split Payment).",
+        "official": "1",
+    },
+    {
+        "keywords": "nfe nfce ajuste sinief 07 2005 moc rejeicao chave acesso",
+        "title": "Ajuste SINIEF 07/2005 — Institui a Nota Fiscal Eletrônica (NF-e)",
+        "url": "https://www.confaz.fazenda.gov.br/legislacao/ajustes/2005/aj_007_05",
+        "snippet": "Norma nacional do CONFAZ que disciplina a emissão, autorização, cancelamento e inutilização da NF-e.",
+        "official": "1",
+    },
+    {
+        "keywords": "icms cst csosn lei kandir lc 87 1996 reducao base calculo st",
+        "title": "Lei Complementar nº 87/1996 (Lei Kandir) — Normas Gerais do ICMS",
+        "url": "https://www.planalto.gov.br/ccivil_03/leis/lcp/lcp87.htm",
+        "snippet": "Dispõe sobre o imposto dos Estados e do Distrito Federal sobre operações relativas à circulação de mercadorias (ICMS).",
+        "official": "1",
+    },
+    {
+        "keywords": "difal ec 87 2015 lc 190 2022 nao contribuinte interestadual",
+        "title": "Lei Complementar nº 190/2022 — Regulamenta o DIFAL (EC 87/2015)",
+        "url": "https://www.planalto.gov.br/ccivil_03/leis/lcp/lcp190.htm",
+        "snippet": "Altera a Lei Kandir para regulamentar a cobrança do ICMS nas operações interestaduais destinadas a consumidor final não contribuinte.",
+        "official": "1",
+    },
+    {
+        "keywords": "nfse iss lc 116 2003 rps retencao servico municipio",
+        "title": "Lei Complementar nº 116/2003 — Imposto Sobre Serviços (ISS / NFS-e)",
+        "url": "https://www.planalto.gov.br/ccivil_03/leis/lcp/lcp116.htm",
+        "snippet": "Lista de serviços tributáveis pelo ISS, regras de local de incidência (Art. 3º) e retenção na fonte (Art. 6º).",
+        "official": "1",
+    },
+    {
+        "keywords": "cte cteos modelo 57 67 transporte ajuste sinief 09 2007 36 2019",
+        "title": "Ajuste SINIEF 09/2007 — Conhecimento de Transporte Eletrônico (CT-e / CT-e OS)",
+        "url": "https://www.confaz.fazenda.gov.br/legislacao/ajustes/2007/aj_009_07",
+        "snippet": "Institui o CT-e (modelo 57) e o CT-e OS (modelo 67) para acobertar prestações de serviços de transporte.",
+        "official": "1",
+    },
+    {
+        "keywords": "pis cofins csll csrf retencao lei 10833 2003",
+        "title": "Lei nº 10.833/2003 — Retenção de PIS, COFINS e CSLL (CSRF 4,65%)",
+        "url": "https://www.planalto.gov.br/ccivil_03/leis/2003/l10.833.htm",
+        "snippet": "Estabelece a retenção na fonte de CSLL, COFINS e PIS/PASEP sobre pagamentos de serviços profissionais entre PJs.",
+        "official": "1",
+    },
+]
+
+
 def _search_web_legislation(question: str, limit: int = 3) -> list[dict[str, str]]:
-    """Busca referências na web priorizando portais oficiais e legislação vigente."""
+    """Busca referências na web e na base oficial de legislações vigentes, priorizando portais oficiais."""
     query = f"{question.strip()} legislação fiscal Brasil gov.br planalto sefaz"
     url = f"https://html.duckduckgo.com/html/?q={urllib.parse.quote_plus(query)}"
     headers = {
@@ -418,31 +471,32 @@ def _search_web_legislation(question: str, limit: int = 3) -> list[dict[str, str
     }
     results: list[dict[str, str]] = []
     try:
-        with httpx.Client(follow_redirects=True, timeout=6, headers=headers) as client:
+        with httpx.Client(follow_redirects=True, timeout=4, headers=headers) as client:
             resp = client.get(url)
-            resp.raise_for_status()
-        tree = html.fromstring(resp.text)
-        for node in tree.xpath("//div[contains(@class, 'result')]")[:10]:
-            title_el = node.xpath(".//a[contains(@class, 'result__a')]")
-            snippet_el = node.xpath(".//*[contains(@class, 'result__snippet')]")
-            if not title_el:
-                continue
-            title = " ".join(title_el[0].text_content().split())
-            href = title_el[0].get("href") or ""
-            snippet = " ".join(snippet_el[0].text_content().split()) if snippet_el else ""
-            if not title or not href:
-                continue
-            is_official = any(dom in href.lower() for dom in ("gov.br", "planalto.gov.br", "fazenda", "confaz", "receita"))
-            results.append({
-                "title": title,
-                "url": href,
-                "snippet": snippet,
-                "official": "1" if is_official else "0",
-            })
-        results.sort(key=lambda r: r["official"], reverse=True)
-        return results[:limit]
+            if resp.status_code == 200:
+                tree = html.fromstring(resp.text)
+                for node in tree.xpath("//div[contains(@class, 'result')]")[:8]:
+                    title_el = node.xpath(".//a[contains(@class, 'result__a')]")
+                    snippet_el = node.xpath(".//*[contains(@class, 'result__snippet')]")
+                    if not title_el:
+                        continue
+                    title = " ".join(title_el[0].text_content().split())
+                    href = title_el[0].get("href") or ""
+                    snippet = " ".join(snippet_el[0].text_content().split()) if snippet_el else ""
+                    if not title or not href:
+                        continue
+                    is_official = any(dom in href.lower() for dom in ("gov.br", "planalto.gov.br", "fazenda", "confaz", "receita"))
+                    results.append({"title": title, "url": href, "snippet": snippet, "official": "1" if is_official else "0"})
     except Exception:
-        return []
+        pass
+
+    q_tokens = [t for t in question.lower().replace("?", "").split() if len(t) >= 2]
+    for item in OFFICIAL_LEGISLATION_INDEX:
+        if any(t in item["keywords"] or t in item["title"].lower() for t in q_tokens):
+            results.append({k: v for k, v in item.items() if k != "keywords"})
+
+    results.sort(key=lambda r: r["official"], reverse=True)
+    return results[:limit]
 
 
 def answer_fiscal_question(question: str) -> dict[str, Any]:
