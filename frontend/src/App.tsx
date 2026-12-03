@@ -3,9 +3,11 @@ import {
   Bot,
   LayoutDashboard,
   LogOut,
+  ShieldCheck,
   Table2,
   UploadCloud,
 } from 'lucide-react';
+import { AdminTab } from './components/AdminTab';
 import { AiTab } from './components/AiTab';
 import { AuthView } from './components/AuthView';
 import { DashboardTab } from './components/DashboardTab';
@@ -14,7 +16,7 @@ import { TablesTab } from './components/TablesTab';
 import { api } from './services/api';
 import type { User } from './types/api';
 
-type ActiveTab = 'dashboard' | 'reviewer' | 'ai' | 'tables';
+type ActiveTab = 'dashboard' | 'reviewer' | 'ai' | 'tables' | 'admin';
 
 export function App() {
   const [user, setUser] = useState<User | null>(null);
@@ -95,6 +97,14 @@ export function App() {
             <Table2 size={18} />
             <span>Tabelas Fiscais</span>
           </button>
+          <button
+            type="button"
+            className={activeTab === 'admin' ? 'active' : ''}
+            onClick={() => setActiveTab('admin')}
+          >
+            <ShieldCheck size={18} />
+            <span>Admin &amp; Split Payment</span>
+          </button>
         </nav>
 
         <div className="sidebar-footer">
@@ -118,6 +128,7 @@ export function App() {
         {activeTab === 'reviewer' && <ReviewerTab />}
         {activeTab === 'ai' && <AiTab />}
         {activeTab === 'tables' && <TablesTab />}
+        {activeTab === 'admin' && <AdminTab />}
       </main>
     </div>
   );
