@@ -1,4 +1,5 @@
 import {
+  BarChart3,
   LogOut,
   MessageSquare,
   PanelLeftClose,
@@ -14,10 +15,12 @@ interface ChatSidebarProps {
   user: User;
   sessions: ChatSession[];
   activeSessionId: string | null;
+  activeView: 'chat' | 'resumo';
   collapsed: boolean;
   a1Configured: boolean;
   onToggleCollapse: () => void;
   onNewChat: () => void;
+  onOpenResumo: () => void;
   onSelectSession: (sessionId: string) => void;
   onDeleteSession: (sessionId: string) => void;
   onOpenSettings: () => void;
@@ -28,10 +31,12 @@ export function ChatSidebar({
   user,
   sessions,
   activeSessionId,
+  activeView,
   collapsed,
   a1Configured,
   onToggleCollapse,
   onNewChat,
+  onOpenResumo,
   onSelectSession,
   onDeleteSession,
   onOpenSettings,
@@ -42,9 +47,9 @@ export function ChatSidebar({
       <div className="sidebar-top">
         {!collapsed && (
           <div className="sidebar-brand">
-            <div className="brand-icon-sm">K</div>
+            <div className="brand-icon-sm">C</div>
             <div>
-              <strong>KMM Sys</strong>
+              <strong>Cavok</strong>
               <span>Agente Fiscal</span>
             </div>
           </div>
@@ -68,6 +73,16 @@ export function ChatSidebar({
         >
           <Plus size={17} />
           {!collapsed && <span>Nova Conversa</span>}
+        </button>
+        <button
+          type="button"
+          className={`new-chat-btn ${activeView === 'resumo' ? 'active' : ''}`}
+          style={{ marginTop: '0.4rem' }}
+          onClick={onOpenResumo}
+          title="Resumo"
+        >
+          <BarChart3 size={17} />
+          {!collapsed && <span>Resumo</span>}
         </button>
       </div>
 

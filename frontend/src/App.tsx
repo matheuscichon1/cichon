@@ -5,6 +5,7 @@ import { ChatInput } from './components/ChatInput';
 import { ChatSidebar } from './components/ChatSidebar';
 import { EmptyState } from './components/EmptyState';
 import { MessageList } from './components/MessageList';
+import { ResumoView } from './components/ResumoView';
 import { SettingsModal } from './components/SettingsModal';
 import { api } from './services/api';
 import type {
@@ -28,6 +29,7 @@ export function App() {
 
   const [sessions, setSessions] = useState<ChatSession[]>([]);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
+  const [activeView, setActiveView] = useState<'chat' | 'resumo'>('chat');
   const [activeTitle, setActiveTitle] = useState<string>('Nova conversa');
   const [messages, setMessages] = useState<ChatMessage[]>([]);
 
@@ -80,6 +82,7 @@ export function App() {
   }, [user]);
 
   async function handleSelectSession(sessionId: string) {
+    setActiveView('chat');
     setChatError(null);
     setMobileMenuOpen(false);
     try {
@@ -93,6 +96,7 @@ export function App() {
   }
 
   function handleNewChat() {
+    setActiveView('chat');
     setActiveSessionId(null);
     setActiveTitle('Nova conversa');
     setMessages([]);
@@ -298,10 +302,15 @@ export function App() {
         user={user}
         sessions={sessions}
         activeSessionId={activeSessionId}
+        activeView={activeView}
         collapsed={sidebarCollapsed}
         a1Configured={a1Configured}
         onToggleCollapse={() => setSidebarCollapsed((v) => !v)}
         onNewChat={handleNewChat}
+        onOpenResumo={() => {
+          setActiveView('resumo');
+          setMobileMenuOpen(false);
+        }}
         onSelectSession={(id) => void handleSelectSession(id)}
         onDeleteSession={(id) => void handleDeleteSession(id)}
         onOpenSettings={() => setSettingsOpen(true)}
@@ -319,20 +328,25 @@ export function App() {
             >
               <Menu size={18} />
             </button>
-            <span className="topbar-title">{activeTitle}</span>
+            <span className="topbar-title">{activeView === 'resumo' ? 'Resumo' : activeTitle}</span>
           </div>
-          <span className="topbar-badge">KMM Sys • Function Calling Determinístico</span>
+          <span className="topbar-badge">Cavok</span>
         </header>
 
-        <div className={`chat-scroll-area ${messages.length === 0 && !streaming ? 'is-empty' : ''}`}>
+        <div className={`chat-scroll-area ${activeView === 'chat' && messages.length === 0 && !streaming ? 'is-empty' : ''}`}>
           {chatError && <div className="alert alert-error chat-error-banner">{chatError}</div>}
 
-          {messages.length === 0 && !streaming ? (
-            <EmptyState
-              userName={user.name}
+          {activeView === 'resumo' ? (
+            <ResumoView
               alerts={fiscalAlerts}
-              onAlertAction={(prompt) => void sendPrompt(prompt)}
-              onSelectSuggestion={(prompt) => void sendPrompt(prompt)}
+              onBackToChat={() => setActiveView('chat')}
+              onRunPrompt={(prompt) => {
+                setActiveView('chat');
+                void sendPrompt(prompt);
+              }}
+            />
+          ) : messages.length === 0 && !streaming ? (
+            <EmptyState
               chatInputSlot={
                 <ChatInput
                   value={inputValue}
@@ -361,7 +375,7 @@ export function App() {
           )}
         </div>
 
-        {(messages.length > 0 || streaming) && (
+        {activeView === 'chat' && (messages.length > 0 || streaming) && (
           <ChatInput
             value={inputValue}
             attachments={pendingAttachments}
