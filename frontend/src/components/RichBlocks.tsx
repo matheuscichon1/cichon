@@ -205,6 +205,68 @@ function InlineChart({ block }: { block: RichBlock }) {
   );
 }
 
+function LegalCitationCard({ block }: { block: RichBlock }) {
+  const data = Object.keys(block.data || {}).length > 0 ? block.data : { ...block };
+  const value = (...keys: string[]) => {
+    for (const key of keys) {
+      const item = data[key];
+      if (item !== null && item !== undefined && String(item).trim()) return String(item);
+    }
+    return '';
+  };
+  const norm = value('norma', 'titulo');
+  const article = value('artigo', 'dispositivo', 'identificador');
+  const validity = value('vigencia', 'periodo_vigencia');
+  const rawValidityBadge = data.vigencia_badge;
+  const validityBadge =
+    rawValidityBadge && typeof rawValidityBadge === 'object'
+      ? rawValidityBadge as Record<string, unknown>
+      : null;
+  const badgeLabel =
+    typeof validityBadge?.label === 'string' && validityBadge.label.trim()
+      ? validityBadge.label
+      : value('status', 'status_vigencia') || validity;
+  const badgeVariant =
+    typeof validityBadge?.variant === 'string'
+      ? validityBadge.variant.replace(/[^a-z0-9_-]/gi, '')
+      : 'info';
+  const abrangencia = value('abrangencia');
+  const source = value('url_oficial', 'url', 'fonte_url');
+  const summary = value('resumo_pratico', 'resumo', 'summary', 'ementa');
+  const literalText = value('texto_literal', 'texto', 'literal_text', 'texto_vigente');
+
+  return (
+    <article className="rich-card legal-citation-card">
+      <div className="rich-card-title">{block.title || 'Citação legal'}</div>
+      <div className="legal-citation-heading">
+        {norm && <strong>{norm}</strong>}
+        {article && <span>{article}</span>}
+      </div>
+      {(badgeLabel || abrangencia || validity) && (
+        <div className="legal-citation-meta">
+          {badgeLabel && (
+            <span className={`status-pill badge-${badgeVariant || 'neutral'}`}>{badgeLabel}</span>
+          )}
+          {abrangencia && <span><strong>Abrangência:</strong> {abrangencia}</span>}
+          {!validityBadge && validity && <span><strong>Vigência:</strong> {validity}</span>}
+        </div>
+      )}
+      {summary && <p className="legal-citation-summary">{summary}</p>}
+      {literalText && (
+        <details className="legal-citation-literal">
+          <summary>Ver redação oficial completa</summary>
+          <blockquote>{literalText}</blockquote>
+        </details>
+      )}
+      {source && /^https?:\/\//i.test(source) && (
+        <a href={source} target="_blank" rel="noopener noreferrer" className="table-link">
+          Consultar fonte oficial
+        </a>
+      )}
+    </article>
+  );
+}
+
 export function RichBlocks({
   blocks,
   onQuickReply,
@@ -469,6 +531,10 @@ export function RichBlocks({
 
         if (block.type === 'action_confirm') {
           return <ActionConfirm key={idx} block={block} onQuickReply={onQuickReply} />;
+        }
+
+        if (block.type === 'legal_citation') {
+          return <LegalCitationCard key={idx} block={{ ...block, data: blockData }} />;
         }
 
         if (block.type === 'file_download') {

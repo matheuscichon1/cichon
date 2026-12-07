@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 import time
+from contextlib import nullcontext
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from typing import Any
 
@@ -195,11 +197,13 @@ def save_batch_report(
     user_id: int,
     report: BatchReviewReport,
     parsed_invoices: dict[str, ParsedInvoice] | None = None,
+    connection: sqlite3.Connection | None = None,
 ) -> None:
     """Persiste cada documento analisado de um lote no banco de dados."""
     now = time.time()
     parsed_map = parsed_invoices or {}
-    with get_conn() as conn:
+    with (nullcontext(connection) if connection is not None else get_conn()) as conn:
+        assert conn is not None
         _ensure_analyzed_notes_columns(conn)
         init_impact_schema(conn)
         for doc in report.reports:

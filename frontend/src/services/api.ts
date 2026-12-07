@@ -1,9 +1,11 @@
 import type {
   A1CertificateMeta,
+  BaseLegalItem,
   ChatAttachment,
   ChatResponse,
   ChatSession,
   ChatSessionDetail,
+  CompanyImapSettings,
   RichBlock,
   SettingsOverview,
   ToolEvent,
@@ -162,6 +164,53 @@ export const api = {
 
   settings: {
     overview: () => request<SettingsOverview>('/api/settings/overview'),
+    listLegislation: () =>
+      request<{ items?: BaseLegalItem[]; normas?: BaseLegalItem[] }>(
+        '/api/settings/base-legal',
+      ),
+    getCompanyImap: (companyId: number) =>
+      request<CompanyImapSettings>(`/api/settings/imap/${encodeURIComponent(companyId)}`),
+    saveCompanyImap: (
+      companyId: number,
+      payload: {
+        host: string;
+        port: string;
+        username: string;
+        password?: string;
+        monitored_folder: string;
+        active: boolean;
+      },
+    ) => {
+      const form = new FormData();
+      form.append('host', payload.host);
+      form.append('port', payload.port);
+      form.append('username', payload.username);
+      if (payload.password) form.append('password', payload.password);
+      form.append('monitored_folder', payload.monitored_folder);
+      form.append('active', String(payload.active));
+      return request<unknown>(
+        `/api/settings/imap/${encodeURIComponent(companyId)}`,
+        { method: 'PUT', body: form },
+      );
+    },
+    testImapConnection: (payload: {
+      host: string;
+      port: string;
+      username: string;
+      password: string;
+      monitored_folder: string;
+    }) => {
+      const form = new FormData();
+      form.append('host', payload.host);
+      form.append('port', payload.port);
+      form.append('username', payload.username);
+      form.append('password', payload.password);
+      form.append('monitored_folder', payload.monitored_folder);
+      return request<{ ok?: boolean; message?: string }>(
+        '/api/settings/imap/test',
+        { method: 'POST', body: form },
+      );
+    },
     uploadCertificate: (file: File, password: string, companyCnpj = '') => {
       const form = new FormData();
       form.append('file', file);
@@ -181,6 +230,7 @@ export const api = {
       razao_social: string;
       uf: string;
       regime_tributario: string;
+      access_profile: string;
       atividade_principal: string;
       regras_especificas: string;
     }) =>
@@ -192,5 +242,33 @@ export const api = {
           body: JSON.stringify(payload),
         },
       ),
+    ingestLegislation: (payload: {
+      tipo: string;
+      numero: string;
+      ano: string;
+      titulo: string;
+      esfera?: string;
+      uf?: string;
+      data_publicacao: string;
+      inicio_vigencia: string;
+      url_oficial: string;
+      file: File | null;
+    }) => {
+      const form = new FormData();
+      form.append('tipo', payload.tipo);
+      form.append('numero', payload.numero);
+      form.append('ano', payload.ano);
+      form.append('titulo', payload.titulo);
+      if (payload.esfera) form.append('esfera', payload.esfera);
+      if (payload.uf) form.append('uf', payload.uf);
+      form.append('data_publicacao', payload.data_publicacao);
+      form.append('inicio_vigencia', payload.inicio_vigencia);
+      form.append('url_oficial', payload.url_oficial);
+      if (payload.file) form.append('file', payload.file);
+      return request<{ dispositivos_indexados?: number }>(
+        '/api/settings/base-legal',
+        { method: 'POST', body: form },
+      );
+    },
   },
 };

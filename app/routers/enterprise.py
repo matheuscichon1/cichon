@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from app.auth.db import get_conn
 from app.dependencies import require_current_user
+from app.governance import require_admin
 from app.schemas.enterprise import ApiKeyCreate, CompanyCreate
 
 router = APIRouter(prefix="/api/enterprise", tags=["Corporativo & ERP"])
@@ -49,6 +50,8 @@ def _ensure_tables() -> None:
             conn.execute("ALTER TABLE companies ADD COLUMN atividade_principal TEXT NOT NULL DEFAULT ''")
         if "regras_especificas" not in cols:
             conn.execute("ALTER TABLE companies ADD COLUMN regras_especificas TEXT NOT NULL DEFAULT ''")
+        if "access_profile" not in cols:
+            conn.execute("ALTER TABLE companies ADD COLUMN access_profile TEXT NOT NULL DEFAULT 'ADMIN'")
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS webhooks (
@@ -101,6 +104,7 @@ def list_api_keys(user_id: int = Depends(require_current_user)):
 @router.post("/companies")
 def create_company(payload: CompanyCreate, user_id: int = Depends(require_current_user)):
     """Cadastra uma empresa/CNPJ cliente para organização multi-CNPJ."""
+    require_admin(user_id)
     _ensure_tables()
     cnpj_digits = "".join(ch for ch in payload.cnpj if ch.isdigit())
     if len(cnpj_digits) != 14:
@@ -110,9 +114,9 @@ def create_company(payload: CompanyCreate, user_id: int = Depends(require_curren
             """
             INSERT INTO companies (
                 user_id, cnpj, razao_social, uf, regime_tributario,
-                atividade_principal, regras_especificas, created_at
+                atividade_principal, regras_especificas, created_at, access_profile
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(user_id, cnpj) DO UPDATE SET
                 razao_social=excluded.razao_social,
                 uf=excluded.uf,
@@ -129,9 +133,15 @@ def create_company(payload: CompanyCreate, user_id: int = Depends(require_curren
                 payload.atividade_principal.strip(),
                 payload.regras_especificas.strip(),
                 time.time(),
+                payload.access_profile,
             ),
         )
-    return {"status": "ok", "cnpj": cnpj_digits, "razao_social": payload.razao_social.strip()}
+    return {
+        "status": "ok",
+        "cnpj": cnpj_digits,
+        "razao_social": payload.razao_social.strip(),
+        "access_profile": payload.access_profile,
+    }
 
 
 @router.get("/companies")
@@ -142,7 +152,7 @@ def list_companies(user_id: int = Depends(require_current_user)):
         rows = conn.execute(
             """
             SELECT id, cnpj, razao_social, uf, regime_tributario,
-                   atividade_principal, regras_especificas, created_at
+                   atividade_principal, regras_especificas, access_profile, created_at
             FROM companies WHERE user_id = ? ORDER BY razao_social ASC
             """,
             (user_id,),

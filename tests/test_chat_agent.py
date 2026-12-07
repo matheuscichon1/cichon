@@ -386,14 +386,24 @@ def test_tool_chaining_blocks_external_content_and_private_data(monkeypatch):
     monkeypatch.setitem(TOOL_HANDLERS, "list_invoices", fake_outcome)
     monkeypatch.setitem(TOOL_HANDLERS, "read_web_page", fake_outcome)
 
-    ctx = ToolContext(user_id=1, attachment_ids=[], external_content_seen=False)
+    ctx = ToolContext(
+        user_id=1,
+        attachment_ids=[],
+        external_content_seen=False,
+        access_profile="ADMIN",
+    )
     external = execute_tool("search_web_fiscal", {"query": "teste"}, ctx)
     assert external.ok is True
     blocked_private = execute_tool("list_invoices", {}, ctx)
     assert blocked_private.ok is False
     assert blocked_private.data["error"] == "UNTRUSTED_TOOL_CHAIN"
 
-    ctx = ToolContext(user_id=1, attachment_ids=[], private_data_seen=False)
+    ctx = ToolContext(
+        user_id=1,
+        attachment_ids=[],
+        private_data_seen=False,
+        access_profile="ADMIN",
+    )
     private = execute_tool("list_invoices", {}, ctx)
     assert private.ok is True
     blocked_external = execute_tool("read_web_page", {"url": "https://example.com"}, ctx)

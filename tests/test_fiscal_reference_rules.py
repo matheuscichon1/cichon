@@ -79,7 +79,7 @@ def test_ai_reference_tool_exposes_rule_validity_and_pending_warning():
     outcome = execute_tool(
         "lookup_fiscal_reference",
         {"dataset": "icms", "origin_uf": "SP", "destination_uf": "BA"},
-        ToolContext(user_id=1, attachment_ids=[]),
+        ToolContext(user_id=1, attachment_ids=[], access_profile="ADMIN"),
     )
     assert outcome.ok is True
     assert "7.00%" in outcome.summary
@@ -93,7 +93,7 @@ def test_ai_reference_tool_exposes_rule_validity_and_pending_warning():
             "municipality_code": "3550308",
             "service_code": "01.01",
         },
-        ToolContext(user_id=1, attachment_ids=[]),
+        ToolContext(user_id=1, attachment_ids=[], access_profile="ADMIN"),
     )
     assert pending.ok is True
     assert "pendente_legislacao_local" in pending.summary
@@ -105,7 +105,7 @@ def test_ai_reference_tool_rejects_missing_or_invalid_query_fields():
     missing_uf = execute_tool(
         "lookup_fiscal_reference",
         {"dataset": "icms", "origin_uf": "SP"},
-        ToolContext(user_id=1, attachment_ids=[]),
+        ToolContext(user_id=1, attachment_ids=[], access_profile="ADMIN"),
     )
     assert missing_uf.ok is False
     assert missing_uf.data["error"] == "MISSING_UF"
@@ -113,7 +113,7 @@ def test_ai_reference_tool_rejects_missing_or_invalid_query_fields():
     invalid_mva = execute_tool(
         "lookup_fiscal_reference",
         {"dataset": "mva", "ncm": "1234", "origin_uf": "SP", "destination_uf": "RJ"},
-        ToolContext(user_id=1, attachment_ids=[]),
+        ToolContext(user_id=1, attachment_ids=[], access_profile="ADMIN"),
     )
     assert invalid_mva.ok is False
     assert invalid_mva.data["error"] == "INVALID_PRODUCT_CODE"
@@ -121,7 +121,7 @@ def test_ai_reference_tool_rejects_missing_or_invalid_query_fields():
     invalid_iss = execute_tool(
         "lookup_fiscal_reference",
         {"dataset": "iss", "municipality_code": "123", "service_code": "1.1"},
-        ToolContext(user_id=1, attachment_ids=[]),
+        ToolContext(user_id=1, attachment_ids=[], access_profile="ADMIN"),
     )
     assert invalid_iss.ok is False
     assert invalid_iss.data["error"] == "INVALID_ISS_QUERY"

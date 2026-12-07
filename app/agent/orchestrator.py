@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 import base64
 import os
 import re
+import time
 from typing import Any, Callable
 
 import httpx
@@ -26,6 +27,7 @@ from app.agent.tools import (
     ToolOutcome,
     execute_tool,
 )
+from app.governance import get_access_context
 from app.validators.common import VALID_UFS, digits_only
 
 SYSTEM_PROMPT = """Você é o Agente Fiscal Inteligente da plataforma KMM Sys.
@@ -100,6 +102,9 @@ class OrchestratorResult:
     rich_blocks: list[dict[str, Any]] = field(default_factory=list)
     followups: list[str] = field(default_factory=list)
     model_used: str = "deterministic"
+    empresa_id: int | None = None
+    tools_executadas: list[dict[str, Any]] = field(default_factory=list)
+    latencia_ms: int = 0
 
 
 def _derive_session_title(message: str, attachment_names: list[str]) -> str:
@@ -746,6 +751,7 @@ def run_chat_turn(
     on_event: Callable[[str, dict[str, Any]], None] | None = None,
 ) -> OrchestratorResult:
     """Executa um turno completo de conversa, persistindo histórico e executando tools."""
+    started_at = time.perf_counter()
     emit = on_event or (lambda _ev, _data: None)
     att_ids = list(attachment_ids or [])
 
@@ -781,7 +787,14 @@ def run_chat_turn(
         attachments=attachments_meta,
     )
 
-    ctx = ToolContext(user_id=user_id, attachment_ids=att_ids)
+    access = get_access_context(user_id)
+    ctx = ToolContext(
+        user_id=user_id,
+        attachment_ids=att_ids,
+        access_profile=access.profile,
+        empresa_id=access.empresa_id,
+        tool_executions=[],
+    )
     emit("status", {"tool": "orchestrator", "label": "Interpretando solicitação..."})
 
     gemini_out = _run_gemini_loop(history, user_text, ctx, emit)
@@ -847,4 +860,7 @@ def run_chat_turn(
         rich_blocks=rich_blocks,
         followups=followups,
         model_used=model_used,
+        empresa_id=access.empresa_id,
+        tools_executadas=ctx.tool_executions or [],
+        latencia_ms=round((time.perf_counter() - started_at) * 1000),
     )

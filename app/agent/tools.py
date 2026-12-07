@@ -9,7 +9,7 @@ Regras de segurança e determinismo:
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal, ROUND_HALF_UP
 import io
@@ -51,6 +51,7 @@ from app.data.fiscal_tables import (
     search_uf_portals,
 )
 from app.error_catalog import lookup_error_code
+from app.governance import profile_allows_tool, required_profile_for_tool
 from app.gazettes import search_gazettes
 from app.models import ParsedInvoice
 from app.parsers import parse_invoice_xml
@@ -97,6 +98,9 @@ class ToolContext:
     attachment_ids: list[str]
     external_content_seen: bool = False
     private_data_seen: bool = False
+    access_profile: str = "CONSULTA"
+    empresa_id: int | None = None
+    tool_executions: list[dict[str, Any]] = field(default_factory=list)
 
 
 EXTERNAL_CONTENT_TOOLS = {"search_web_fiscal", "read_web_page"}
@@ -2594,37 +2598,70 @@ TOOL_HANDLERS: dict[str, Callable[[dict[str, Any], ToolContext], ToolOutcome]] =
 
 def execute_tool(name: str, args: dict[str, Any], ctx: ToolContext) -> ToolOutcome:
     """Despacha a execução determinística de uma tool validada."""
+    params = args or {}
+
+    def finish(outcome: ToolOutcome, status: str) -> ToolOutcome:
+        ctx.tool_executions.append(
+            {"nome": name, "parametros": params, "status": status}
+        )
+        return outcome
+
     handler = TOOL_HANDLERS.get(name)
     if handler is None:
-        return ToolOutcome(
+        return finish(ToolOutcome(
             ok=False,
             summary=f"Ferramenta desconhecida: {name}",
             data={"error": "UNKNOWN_TOOL"},
             rich_blocks=[],
             followups=[],
+        ), "unknown")
+
+    if not profile_allows_tool(ctx.access_profile, name):
+        required = required_profile_for_tool(name) or "ADMIN"
+        message = (
+            f"Esta ação exige o perfil {required}; seu perfil atual é "
+            f"{ctx.access_profile}."
         )
+        return finish(ToolOutcome(
+            ok=False,
+            summary=message,
+            data={"error": "PERMISSION_DENIED", "required_profile": required},
+            rich_blocks=[{
+                "type": "alert_banner",
+                "severity": "warning",
+                "title": "Ação não permitida",
+                "description": message,
+            }],
+            followups=[],
+        ), "denied")
 
     if name in EXTERNAL_CONTENT_TOOLS and ctx.private_data_seen:
-        return ToolOutcome(
+        return finish(ToolOutcome(
             ok=False,
             summary="Acesso bloqueado: não é permitido consultar conteúdo externo após acessar dados privados do usuário.",
             data={"error": "UNTRUSTED_TOOL_CHAIN"},
             rich_blocks=[],
             followups=[],
-        )
+        ), "blocked")
 
     if name in PRIVATE_DATA_TOOLS and ctx.external_content_seen:
-        return ToolOutcome(
+        return finish(ToolOutcome(
             ok=False,
             summary="Acesso bloqueado: o modelo não pode acessar dados privados depois de processar conteúdo externo não confiável.",
             data={"error": "UNTRUSTED_TOOL_CHAIN"},
             rich_blocks=[],
             followups=[],
-        )
+        ), "blocked")
 
-    outcome = handler(args or {}, ctx)
+    try:
+        outcome = handler(params, ctx)
+    except Exception:
+        ctx.tool_executions.append(
+            {"nome": name, "parametros": params, "status": "error"}
+        )
+        raise
     if outcome.ok and name in EXTERNAL_CONTENT_TOOLS:
         ctx.external_content_seen = True
     if outcome.ok and name in PRIVATE_DATA_TOOLS:
         ctx.private_data_seen = True
-    return outcome
+    return finish(outcome, "success" if outcome.ok else "failed")

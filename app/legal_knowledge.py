@@ -46,6 +46,7 @@ _NORM_TYPES = (
     "RICMS",
     "DECRETO_ESTADUAL",
 )
+LEGAL_NORM_TYPES = _NORM_TYPES
 
 
 def _norms_table_sql(table_name: str) -> str:
@@ -626,10 +627,35 @@ def consultar_legislacao_ativa(
 
     devices = []
     for _score, row in ranked[:5]:
+        signatories = []
+        if row["tipo"] == "CONVENIO_ICMS":
+            try:
+                signatories = json.loads(row["ufs_signatarias"] or "[]")
+            except (TypeError, json.JSONDecodeError):
+                signatories = []
+        abrangencia = (
+            " / ".join(signatories) + " / Signatários"
+            if signatories and "ALL" not in signatories
+            else (
+                "Nacional"
+                if row["esfera"] in {"FEDERAL", "NACIONAL"}
+                else str(row["uf"] or "Estadual")
+            )
+        )
+        effective_date = (
+            row["dispositivo_inicio_vigencia"] or row["inicio_vigencia"]
+        )
+        try:
+            effective_label = date.fromisoformat(str(effective_date)).strftime("%d/%m/%Y")
+        except (TypeError, ValueError):
+            effective_label = str(effective_date or "")
         devices.append(
             {
                 "norma": f"{row['titulo']} ({row['tipo']} {row['numero']}/{row['ano']})",
                 "artigo": row["identificador"],
+                "abrangencia": abrangencia,
+                "data_inicio_vigencia": effective_date,
+                "vigencia_badge_label": f"Vigente desde {effective_label}",
                 "vigencia": (
                     f"{row['dispositivo_inicio_vigencia'] or row['inicio_vigencia']} a "
                     f"{row['dispositivo_fim_vigencia'] or row['fim_vigencia'] or 'vigente'}"
@@ -644,20 +670,19 @@ def consultar_legislacao_ativa(
         if devices
         else f"Nenhum dispositivo vigente encontrado para a consulta na data-base {reference.strftime('%d/%m/%Y')}."
     )
-    columns = [
-        {"key": "norma", "label": "Norma"},
-        {"key": "artigo", "label": "Dispositivo / Artigo"},
-        {"key": "status", "label": "Status"},
-        {"key": "texto", "label": "Resumo da Regra"},
-        {"key": "url", "label": "Fonte Oficial"},
-    ]
-    table_rows = [
+    legal_blocks = [
         {
+            "type": "legal_citation",
             "norma": item["norma"],
-            "artigo": item["artigo"],
-            "status": {"label": "Vigente", "variant": "success"},
-            "texto": item["texto"],
-            "url": item["url"],
+            "dispositivo": item["artigo"],
+            "vigencia_badge": {
+                "label": item["vigencia_badge_label"],
+                "variant": "success",
+            },
+            "abrangencia": item["abrangencia"],
+            "resumo_pratico": item["texto"][:280].strip(),
+            "texto_literal": item["texto"],
+            "url_oficial": item["url"],
         }
         for item in devices
     ]
@@ -670,11 +695,7 @@ def consultar_legislacao_ativa(
                 "title": "Base legal vigente",
                 "description": f"Base legal verificada para vigência em {reference.strftime('%d/%m/%Y')}.",
             },
-            {
-                "type": "table",
-                "title": "Dispositivos legais vigentes",
-                "data": {"columns": columns, "rows": table_rows},
-            },
+            *legal_blocks,
         ],
     }
     return ToolResponse.model_validate(payload).model_dump()

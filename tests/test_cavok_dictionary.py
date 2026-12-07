@@ -95,7 +95,7 @@ def test_chat_routes_cavok_dictionary_questions_to_local_metadata():
     answer = execute_tool(
         "lookup_cavok_dictionary",
         {"field_name": "iss_aliquota"},
-        ToolContext(user_id=1, attachment_ids=[]),
+        ToolContext(user_id=1, attachment_ids=[], access_profile="ADMIN"),
     )
     assert answer.ok is True
     assert "Alíquota ISS(%)" in answer.summary

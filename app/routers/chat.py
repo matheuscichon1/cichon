@@ -25,6 +25,7 @@ from app.agent.store import (
     update_chat_session_title,
 )
 from app.dependencies import require_current_user
+from app.governance import save_ai_audit_log
 
 router = APIRouter(prefix="/api/chat", tags=["Agente Chat-First"])
 
@@ -131,6 +132,14 @@ def chat_endpoint(
         session_id=payload.session_id,
         attachment_ids=payload.attachment_ids,
     )
+    save_ai_audit_log(
+        empresa_id=res.empresa_id,
+        usuario_id=user_id,
+        conversa_id=res.session_id,
+        prompt_usuario=payload.message,
+        tools_executadas=res.tools_executadas,
+        latencia_ms=res.latencia_ms,
+    )
     return ChatResponse(
         session_id=res.session_id,
         session_title=res.session_title,
@@ -164,6 +173,14 @@ def chat_stream_endpoint(
             session_id=payload.session_id,
             attachment_ids=payload.attachment_ids,
             on_event=on_event,
+        )
+        save_ai_audit_log(
+            empresa_id=res.empresa_id,
+            usuario_id=user_id,
+            conversa_id=res.session_id,
+            prompt_usuario=payload.message,
+            tools_executadas=res.tools_executadas,
+            latencia_ms=res.latencia_ms,
         )
         for ev_name, ev_data in events_queue:
             yield f"event: {ev_name}\ndata: {json.dumps(ev_data, ensure_ascii=False)}\n\n"

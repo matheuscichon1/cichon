@@ -27,6 +27,7 @@ class RichBlock(BaseModel):
         "issue_list",
         "alert",
         "alert_banner",
+        "legal_citation",
         "chart",
         "action_confirm",
         "file_download",
@@ -38,6 +39,13 @@ class RichBlock(BaseModel):
     action_query: str | None = None
     columns: list[dict[str, Any]] | None = None
     rows: list[dict[str, Any]] | None = None
+    norma: str | None = None
+    dispositivo: str | None = None
+    vigencia_badge: dict[str, str] | None = None
+    abrangencia: str | None = None
+    resumo_pratico: str | None = None
+    texto_literal: str | None = None
+    url_oficial: str | None = None
 
 
 class ToolEvent(BaseModel):

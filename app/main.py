@@ -32,6 +32,7 @@ from app.scrapers.sefaz_scraper import run_sefaz_scraper
 from app.storage import init_app_db
 from app.tax_legislation import UfTaxRule, get_uf_tax_rule, list_uf_tax_rules
 from app.tax_reform import TAX_REFORM_NOTES, TaxReformNote
+from app.worker_imap_fiscal import process_active_mailboxes
 
 BASE_DIR = Path(__file__).resolve().parent
 PROJECT_ROOT = BASE_DIR.parent
@@ -62,11 +63,22 @@ async def _weekly_legislation_scheduler() -> None:
             logger.exception("Falha ao executar a sincronização legislativa semanal.")
 
 
+async def _imap_fiscal_scheduler() -> None:
+    """Busca novos XMLs nas caixas ativas a cada 15 minutos."""
+    while True:
+        await asyncio.sleep(15 * 60)
+        try:
+            await asyncio.to_thread(process_active_mailboxes)
+        except Exception:
+            logger.exception("Falha ao executar o worker IMAP fiscal.")
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     tasks = [
         asyncio.create_task(_daily_legislation_scheduler()),
         asyncio.create_task(_weekly_legislation_scheduler()),
+        asyncio.create_task(_imap_fiscal_scheduler()),
     ]
     try:
         yield

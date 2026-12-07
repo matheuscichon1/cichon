@@ -75,7 +75,9 @@ def test_legal_search_excludes_revoked_future_and_inactive_records(monkeypatch, 
         "Lei active (LEI_COMPLEMENTAR active/2024)"
     ]
     assert result["ui_blocks"][0]["type"] == "alert_banner"
-    assert result["ui_blocks"][1]["type"] == "table"
+    assert result["ui_blocks"][1]["type"] == "legal_citation"
+    assert result["ui_blocks"][1]["dispositivo"] == "Art. 1º"
+    assert result["ui_blocks"][1]["texto_literal"] == "regra de teste para IBS CBS"
 
 
 def test_ingestion_removes_struck_and_revoked_html_and_chunks_articles(monkeypatch, tmp_path):
@@ -194,7 +196,8 @@ def test_legal_search_returns_empty_result_without_inventing_devices(monkeypatch
 
     assert result["llm_context"]["dispositivos"] == []
     assert "Nenhum dispositivo vigente" in result["llm_context"]["resumo"]
-    assert result["ui_blocks"][1]["data"]["rows"] == []
+    assert len(result["ui_blocks"]) == 1
+    assert result["ui_blocks"][0]["type"] == "alert_banner"
 
 
 def _convenio(number: str, signatories: list[str], text: str) -> dict:

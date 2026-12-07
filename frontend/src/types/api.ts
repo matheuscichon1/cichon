@@ -23,9 +23,17 @@ export interface RichBlock {
     | 'alert_banner'
     | 'chart'
     | 'action_confirm'
-    | 'file_download';
+    | 'file_download'
+    | 'legal_citation';
   title?: string | null;
   data: Record<string, unknown>;
+  norma?: string | null;
+  dispositivo?: string | null;
+  vigencia_badge?: { label: string; variant: string } | null;
+  abrangencia?: string | null;
+  resumo_pratico?: string | null;
+  texto_literal?: string | null;
+  url_oficial?: string | null;
   severity?: string | null;
   description?: string | null;
   action_query?: string | null;
@@ -92,10 +100,37 @@ export interface CompanyItem {
   regime_tributario: string;
   atividade_principal?: string;
   regras_especificas?: string;
+  access_profile?: 'ADMIN' | 'OPERADOR_FISCAL' | 'CONSULTA';
   created_at: number;
 }
 
 export interface SettingsOverview {
   certificate_a1: A1CertificateMeta;
   companies: CompanyItem[];
+  access_profile: 'ADMIN' | 'OPERADOR_FISCAL' | 'CONSULTA';
+}
+
+export interface BaseLegalItem {
+  id?: number;
+  tipo: string;
+  numero: string;
+  ano: number | string;
+  titulo: string;
+  esfera?: string | null;
+  uf?: string | null;
+  status_vigencia?: string | null;
+  url_oficial?: string | null;
+  atualizado_em?: string | null;
+  dispositivos_indexados?: number;
+}
+
+export interface CompanyImapSettings {
+  empresa_id: number;
+  empresa: string;
+  host: string;
+  porta: number | string;
+  usuario: string;
+  pasta: string;
+  ativo: boolean;
+  senha_configurada: boolean;
 }
