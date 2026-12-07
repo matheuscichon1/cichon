@@ -58,6 +58,22 @@ fluxo localmente.
 uv run pytest
 ```
 
+## Deploy automático por Docker Registry + SSH
+
+Cada push na branch `master` gera e publica uma imagem no GHCR e faz o deploy em um servidor SSH.
+Configure os seguintes secrets no GitHub em **Settings → Secrets and variables → Actions**:
+
+- `DEPLOY_SSH_HOST`: endereço do servidor.
+- `DEPLOY_SSH_USER`: usuário SSH com acesso ao Docker.
+- `DEPLOY_SSH_KEY`: chave privada SSH.
+- `DEPLOY_SSH_PASSPHRASE`: frase da chave SSH, se houver.
+- `DEPLOY_SSH_PORT`: porta SSH (opcional; padrão `22`).
+- `GHCR_USERNAME`: usuário do GitHub autorizado a baixar a imagem.
+- `GHCR_TOKEN`: token GitHub com acesso ao pacote.
+- `DEPLOY_CONTAINER_NAME`: nome do container (opcional; padrão `cichon`).
+- `DEPLOY_HOST_PORT`: porta publicada no servidor (opcional; padrão `8000`).
+- `DEPLOY_ENV_FILE`: arquivo `.env` no servidor (opcional; padrão `/opt/cichon/.env`).
+
 ## Referências fiscais locais e importação de legislação
 
 O projeto mantém regras federais de referência separadas dos dados que dependem de norma estadual ou municipal:
