@@ -274,14 +274,22 @@ def test_authorized_parsed_invoice_items_are_persisted_for_company(monkeypatch, 
         filename="authorized.xml",
         access_key="1" * 44,
         issue_date=date.today().isoformat(),
+        operation_type="1",
+        destination_id="2",
         emitter=PartyInfo(cnpj="98765432000198"),
         recipient=PartyInfo(cnpj="12345678000195"),
         items=[
             InvoiceItem(
                 number=1,
+                code="PROD-1",
                 ncm="85171300",
                 cfop="5102",
+                quantity=Decimal("2"),
+                unit_value=Decimal("61.725"),
                 total_value=Decimal("123.45"),
+                icms_cst="000",
+                cst_ibscbs="000",
+                c_class_trib="000001",
             )
         ],
         has_protocol=True,
@@ -317,14 +325,35 @@ def test_authorized_parsed_invoice_items_are_persisted_for_company(monkeypatch, 
     )
     with auth_db.get_conn() as conn:
         item = conn.execute(
-            "SELECT empresa_id, ncm, cfop, valor_item, status_sefaz FROM fiscal_documento_itens"
+            """
+            SELECT empresa_id, codigo_produto, ncm, cfop, cst_icms, cst_ibscbs,
+                   c_class_trib, valor_unitario, quantidade, valor_item,
+                   status_sefaz, documento_id
+            FROM fiscal_documento_itens
+            """
+        ).fetchone()
+        document = conn.execute(
+            "SELECT tipo_operacao, id_destino, status_sefaz FROM fiscal_documentos"
         ).fetchone()
 
-    assert dict(item) == {
+    item_data = dict(item)
+    assert item_data.pop("documento_id") > 0
+    assert item_data == {
         "empresa_id": 1,
+        "codigo_produto": "PROD-1",
         "ncm": "85171300",
         "cfop": "5102",
+        "cst_icms": "000",
+        "cst_ibscbs": "000",
+        "c_class_trib": "000001",
+        "valor_unitario": 61.725,
+        "quantidade": 2.0,
         "valor_item": 123.45,
+        "status_sefaz": "AUTORIZADA",
+    }
+    assert dict(document) == {
+        "tipo_operacao": "SAIDA",
+        "id_destino": "2",
         "status_sefaz": "AUTORIZADA",
     }
 

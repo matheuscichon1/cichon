@@ -1175,6 +1175,7 @@ def _tool_auditar_xml_fiscal(args: dict[str, Any], ctx: ToolContext) -> ToolOutc
         )
 
     audit_findings: list[dict[str, Any]] = []
+    historical_anomalies: list[dict[str, Any]] = []
     item_count = 0
     valid_xml_files: list[tuple[str, bytes]] = []
     xml_files = [(filename, content) for filename, content in loaded_files if filename.lower().endswith(".xml")]
@@ -1198,9 +1199,10 @@ def _tool_auditar_xml_fiscal(args: dict[str, Any], ctx: ToolContext) -> ToolOutc
             ui_blocks=response["ui_blocks"],
         )
     for filename, content in xml_files:
-        response = audit_invoice_xml(content)
+        response = audit_invoice_xml(content, empresa_id=ctx.empresa_id)
         context = response["llm_context"]
         audit_findings.extend(context["apontamentos"])
+        historical_anomalies.extend(context.get("anomalias_historicas", []))
         if not any(row["tag"] == "XML" for row in context["apontamentos"]):
             valid_xml_files.append((filename, content))
         try:
@@ -1208,7 +1210,11 @@ def _tool_auditar_xml_fiscal(args: dict[str, Any], ctx: ToolContext) -> ToolOutc
         except (ValueError, IndexError):
             pass
 
-    response = build_audit_response(audit_findings, item_count)
+    response = build_audit_response(
+        audit_findings,
+        item_count,
+        historical_anomalies=historical_anomalies,
+    )
 
     parsed_map: dict[str, ParsedInvoice] = {}
     for fname, content in valid_xml_files:
@@ -1223,9 +1229,13 @@ def _tool_auditar_xml_fiscal(args: dict[str, Any], ctx: ToolContext) -> ToolOutc
 
     context = response["llm_context"]
     ui_blocks = response["ui_blocks"]
+    all_findings = [
+        *context["apontamentos"],
+        *context.get("anomalias_historicas", []),
+    ]
 
     return ToolOutcome(
-        ok=not any(f["severidade"]["variant"] == "danger" for f in context["apontamentos"]),
+        ok=not any(f["severidade"]["variant"] == "danger" for f in all_findings),
         summary=context["resumo"],
         data=context,
         rich_blocks=ui_blocks,

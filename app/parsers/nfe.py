@@ -54,6 +54,7 @@ def _parse_item(det: etree._Element, fallback_index: int) -> InvoiceItem:
 
     icms_container = _extract_tax_block(imposto, "ICMS")
     icms_detail = next(iter(icms_container), None) if icms_container is not None else None
+    ibscbs_container = _extract_tax_block(imposto, "IBSCBS")
     ipi_container = _extract_tax_block(imposto, "IPI")
     ii_container = _extract_tax_block(imposto, "II")
     pis_container = _extract_tax_block(imposto, "PIS")
@@ -77,6 +78,8 @@ def _parse_item(det: etree._Element, fallback_index: int) -> InvoiceItem:
         icms_orig=find_text(icms_detail, "orig"),
         icms_cst=find_text(icms_detail, "CST"),
         icms_csosn=find_text(icms_detail, "CSOSN"),
+        cst_ibscbs=find_text(ibscbs_container, "CST"),
+        c_class_trib=find_text(ibscbs_container, "cClassTrib"),
         icms_bc=find_decimal(icms_detail, "vBC", default=ZERO) or ZERO,
         icms_rate=find_decimal(icms_detail, "pICMS"),
         icms_value=find_decimal(icms_detail, "vICMS", default=ZERO) or ZERO,

@@ -55,15 +55,36 @@ def init_impact_schema(conn: Any) -> None:
     """Cria, de forma idempotente, o histórico de itens e os impactos legislativos."""
     statements = (
         """
+        CREATE TABLE IF NOT EXISTS fiscal_documentos (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            empresa_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+            user_id INTEGER NOT NULL,
+            analyzed_note_id INTEGER NOT NULL REFERENCES analyzed_notes(id) ON DELETE CASCADE,
+            chave_acesso TEXT,
+            status_sefaz TEXT NOT NULL,
+            tipo_operacao TEXT NOT NULL DEFAULT '',
+            data_emissao TEXT NOT NULL DEFAULT '',
+            id_destino TEXT NOT NULL DEFAULT '',
+            UNIQUE(empresa_id, chave_acesso)
+        )
+        """,
+        """
         CREATE TABLE IF NOT EXISTS fiscal_documento_itens (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             empresa_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
             user_id INTEGER NOT NULL,
             analyzed_note_id INTEGER NOT NULL REFERENCES analyzed_notes(id) ON DELETE CASCADE,
+            documento_id INTEGER REFERENCES fiscal_documentos(id) ON DELETE CASCADE,
             numero_item INTEGER NOT NULL,
             chave_acesso TEXT,
+            codigo_produto TEXT NOT NULL DEFAULT '',
             ncm TEXT NOT NULL DEFAULT '',
             cfop TEXT NOT NULL DEFAULT '',
+            cst_icms TEXT NOT NULL DEFAULT '',
+            cst_ibscbs TEXT NOT NULL DEFAULT '',
+            c_class_trib TEXT NOT NULL DEFAULT '',
+            valor_unitario REAL,
+            quantidade REAL,
             valor_item REAL NOT NULL DEFAULT 0,
             status_sefaz TEXT NOT NULL,
             data_emissao TEXT NOT NULL DEFAULT '',
@@ -99,6 +120,29 @@ def init_impact_schema(conn: Any) -> None:
     )
     for statement in statements:
         conn.execute(statement)
+    item_columns = {
+        row["name"] for row in conn.execute("PRAGMA table_info(fiscal_documento_itens)").fetchall()
+    }
+    item_migrations = {
+        "documento_id": "INTEGER REFERENCES fiscal_documentos(id) ON DELETE CASCADE",
+        "codigo_produto": "TEXT NOT NULL DEFAULT ''",
+        "cst_icms": "TEXT NOT NULL DEFAULT ''",
+        "cst_ibscbs": "TEXT NOT NULL DEFAULT ''",
+        "c_class_trib": "TEXT NOT NULL DEFAULT ''",
+        "valor_unitario": "REAL",
+        "quantidade": "REAL",
+    }
+    for column, definition in item_migrations.items():
+        if column not in item_columns:
+            conn.execute(
+                f"ALTER TABLE fiscal_documento_itens ADD COLUMN {column} {definition}"
+            )
+    conn.execute(
+        """
+        CREATE INDEX IF NOT EXISTS idx_fiscal_documento_itens_product_history
+        ON fiscal_documento_itens(empresa_id, codigo_produto, ncm)
+        """
+    )
 
 
 def persist_invoice_items(
@@ -134,29 +178,86 @@ def persist_invoice_items(
     if not company_ids:
         return 0
     emission_date = (invoice.issue_date or "")[:10]
+    operation_type = {"0": "ENTRADA", "1": "SAIDA"}.get(
+        str(invoice.operation_type or ""), ""
+    )
     saved = 0
     for company_id in company_ids:
+        conn.execute(
+            """
+            INSERT INTO fiscal_documentos (
+                empresa_id, user_id, analyzed_note_id, chave_acesso,
+                status_sefaz, tipo_operacao, data_emissao, id_destino
+            ) VALUES (?, ?, ?, ?, 'AUTORIZADA', ?, ?, ?)
+            ON CONFLICT(empresa_id, chave_acesso) DO UPDATE SET
+                user_id=excluded.user_id,
+                analyzed_note_id=excluded.analyzed_note_id,
+                status_sefaz=excluded.status_sefaz,
+                tipo_operacao=excluded.tipo_operacao,
+                data_emissao=excluded.data_emissao,
+                id_destino=excluded.id_destino
+            """,
+            (
+                company_id,
+                user_id,
+                analyzed_note_id,
+                invoice.access_key or None,
+                operation_type,
+                emission_date,
+                str(invoice.destination_id or ""),
+            ),
+        )
+        document = conn.execute(
+            """
+            SELECT id FROM fiscal_documentos
+            WHERE empresa_id = ? AND chave_acesso IS ?
+            """,
+            (company_id, invoice.access_key or None),
+        ).fetchone()
+        if document is None:
+            continue
         for item in invoice.items:
             conn.execute(
                 """
                 INSERT INTO fiscal_documento_itens (
-                    empresa_id, user_id, analyzed_note_id, numero_item, chave_acesso,
-                    ncm, cfop, valor_item, status_sefaz, data_emissao
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'AUTORIZADA', ?)
+                    empresa_id, user_id, analyzed_note_id, documento_id, numero_item,
+                    chave_acesso, codigo_produto, ncm, cfop, cst_icms, cst_ibscbs,
+                    c_class_trib, valor_unitario, quantidade, valor_item,
+                    status_sefaz, data_emissao
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'AUTORIZADA', ?)
                 ON CONFLICT(empresa_id, chave_acesso, numero_item) DO UPDATE SET
                     analyzed_note_id=excluded.analyzed_note_id,
+                    documento_id=excluded.documento_id,
                     user_id=excluded.user_id,
                     chave_acesso=excluded.chave_acesso,
+                    codigo_produto=excluded.codigo_produto,
                     ncm=excluded.ncm,
                     cfop=excluded.cfop,
+                    cst_icms=excluded.cst_icms,
+                    cst_ibscbs=excluded.cst_ibscbs,
+                    c_class_trib=excluded.c_class_trib,
+                    valor_unitario=excluded.valor_unitario,
+                    quantidade=excluded.quantidade,
                     valor_item=excluded.valor_item,
                     status_sefaz=excluded.status_sefaz,
                     data_emissao=excluded.data_emissao
                 """,
                 (
-                    company_id, user_id, analyzed_note_id, item.number,
-                    invoice.access_key or None, digits_only(item.ncm or ""),
-                    digits_only(item.cfop or ""), float(item.total_value or 0),
+                    company_id,
+                    user_id,
+                    analyzed_note_id,
+                    int(document["id"]),
+                    item.number,
+                    invoice.access_key or None,
+                    item.code or "",
+                    digits_only(item.ncm or ""),
+                    digits_only(item.cfop or ""),
+                    item.icms_cst or item.icms_csosn or "",
+                    item.cst_ibscbs or "",
+                    item.c_class_trib or "",
+                    float(item.unit_value) if item.unit_value is not None else None,
+                    float(item.quantity) if item.quantity is not None else None,
+                    float(item.total_value or 0),
                     emission_date,
                 ),
             )

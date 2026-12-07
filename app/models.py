@@ -56,6 +56,8 @@ class InvoiceItem(BaseModel):
     icms_orig: str | None = None
     icms_cst: str | None = None
     icms_csosn: str | None = None
+    cst_ibscbs: str | None = None
+    c_class_trib: str | None = None
     icms_bc: Decimal = Decimal("0.00")
     icms_rate: Decimal | None = None
     icms_value: Decimal = Decimal("0.00")

@@ -9,6 +9,11 @@ from typing import Any
 from lxml import etree
 
 from app.agent.schemas import ToolResponse
+from app.agent.historical_anomalies import (
+    detectar_anomalias_historicas,
+    resumo_anomalias_historicas,
+)
+from app.parsers import parse_invoice_xml
 from app.storage import get_rtc_classification, init_app_db
 
 CENT = Decimal("0.01")
@@ -412,7 +417,11 @@ def _validate_totals(
             )
 
 
-def audit_invoice_xml(xml_content: bytes | str) -> dict[str, Any]:
+def audit_invoice_xml(
+    xml_content: bytes | str,
+    *,
+    empresa_id: int | None = None,
+) -> dict[str, Any]:
     """Audita XML NF-e e retorna somente llm_context e ui_blocks."""
     init_app_db()
     try:
@@ -446,20 +455,51 @@ def audit_invoice_xml(xml_content: bytes | str) -> dict[str, Any]:
         require_rtc=require_rtc,
         has_is_items=has_is_items,
     )
-    return build_audit_response(findings, len(det_nodes))
+    historical_anomalies: list[dict[str, Any]] = []
+    if empresa_id is not None:
+        try:
+            _root, invoice = parse_invoice_xml(content, filename="auditoria.xml")
+        except (etree.XMLSyntaxError, ValueError):
+            invoice = None
+        if invoice is not None and invoice.document_type == "nfe":
+            historical_anomalies = detectar_anomalias_historicas(
+                invoice,
+                empresa_id=empresa_id,
+            )
+    return build_audit_response(
+        findings,
+        len(det_nodes),
+        historical_anomalies=historical_anomalies,
+    )
 
 
-def build_audit_response(findings: list[dict[str, Any]], item_count: int) -> dict[str, Any]:
+def build_audit_response(
+    findings: list[dict[str, Any]],
+    item_count: int,
+    *,
+    historical_anomalies: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    historical_anomalies = historical_anomalies or []
     critical_count = sum(
         1 for finding in findings if finding["severidade"]["variant"] == "danger"
     )
     warning_count = len(findings) - critical_count
+    critical_count += sum(
+        1
+        for finding in historical_anomalies
+        if finding["severidade"]["variant"] == "danger"
+    )
+    warning_count += sum(
+        1
+        for finding in historical_anomalies
+        if finding["severidade"]["variant"] != "danger"
+    )
     if critical_count:
         severity = "critical"
         title = "Inconsistências fiscais encontradas"
         description = (
-            f"{item_count} item(ns) auditado(s), {critical_count} falha(s) com potencial de rejeição "
-            f"na SEFAZ e {warning_count} alerta(s)."
+            f"{item_count} item(ns) auditado(s), {critical_count} inconsistência(s) crítica(s) "
+            f"e {warning_count} alerta(s); revise antes da emissão."
         )
     elif warning_count:
         severity = "warning"
@@ -496,7 +536,34 @@ def build_audit_response(findings: list[dict[str, Any]], item_count: int) -> dic
                 "rows": findings,
             }
         )
+    if historical_anomalies:
+        historical_summary = resumo_anomalias_historicas(historical_anomalies)
+        ui_blocks.append(
+            {
+                "type": "table",
+                "title": "Anomalias Detectadas vs. Histórico (Últimos 90 Dias)",
+                "columns": [
+                    {"key": "item", "label": "Item", "format": "monospace"},
+                    {"key": "produto", "label": "Produto", "format": "text"},
+                    {"key": "campo", "label": "Campo", "format": "monospace"},
+                    {"key": "encontrado", "label": "Encontrado", "format": "text"},
+                    {"key": "padrao_historico", "label": "Padrão histórico", "format": "text"},
+                    {"key": "severidade", "label": "Severidade", "format": "badge"},
+                ],
+                "rows": historical_anomalies,
+            }
+        )
+        resumo += f" {historical_summary}"
     return ToolResponse(
-        llm_context={"resumo": resumo, "apontamentos": findings},
+        llm_context={
+            "resumo": resumo,
+            "apontamentos": findings,
+            "anomalias_historicas": historical_anomalies,
+            "resumo_historico": (
+                resumo_anomalias_historicas(historical_anomalies)
+                if historical_anomalies
+                else ""
+            ),
+        },
         ui_blocks=ui_blocks,
     ).model_dump(mode="json")
