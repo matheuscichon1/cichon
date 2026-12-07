@@ -1343,15 +1343,21 @@ def _summarize_catalog_entry(entry: ErrorCatalogEntry) -> dict[str, Any]:
     cavok_menus = list(crossref.get("menus") or [])
     cavok_gaps = list(crossref.get("gap_notes") or [])
     cavok_field_items: list[str] = []
+    cavok_paths: list[str] = []
     for mapping in crossref.get("mappings") or []:
+        module = mapping.get("module", "")
+        menu = mapping.get("menu", "")
         route = mapping.get("route", "")
         table = mapping.get("table", "")
         fields_preview = ", ".join(
-            f"{item['field']} ({item['label']})"
+            f"`{item['field']}` ({item['label']})"
             for item in (mapping.get("fields") or [])[:6]
         )
+        location_path = f"{module} > {menu}" if module and menu else (menu or route)
+        if route:
+            cavok_paths.append(f"{location_path} (`{route}` | `{table}`)")
         if route and fields_preview:
-            cavok_field_items.append(f"{route} [{table}]: {fields_preview}")
+            cavok_field_items.append(f"{location_path} (`{route}` | `{table}`): {fields_preview}")
 
     return {
         "codigo": entry.code,
@@ -1365,6 +1371,7 @@ def _summarize_catalog_entry(entry: ErrorCatalogEntry) -> dict[str, Any]:
         "onde_conferir_sistema": "; ".join(locations) or None,
         "cavok_rotas": "; ".join(cavok_routes) or None,
         "cavok_menus": "; ".join(cavok_menus) or None,
+        "cavok_caminhos": " | ".join(cavok_paths) or None,
         "cavok_campos": " | ".join(cavok_field_items) or None,
         "cavok_cobertura": crossref.get("coverage"),
         "cavok_lacunas": " | ".join(cavok_gaps) or None,
