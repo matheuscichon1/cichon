@@ -1350,14 +1350,14 @@ def _summarize_catalog_entry(entry: ErrorCatalogEntry) -> dict[str, Any]:
         route = mapping.get("route", "")
         table = mapping.get("table", "")
         fields_preview = ", ".join(
-            f"{item['label']} (`{item['field']}`)"
+            f"**{item['label']}**"
             for item in (mapping.get("fields") or [])[:4]
         )
-        location_path = f"{module} > {menu}" if module and menu else (menu or route)
+        location_path = f"{module} > {menu}" if module and menu else (menu or "")
         if location_path:
-            cavok_paths.append(f"{location_path} (`{table}`)")
+            cavok_paths.append(f"{location_path} ({table})")
         if location_path and fields_preview:
-            cavok_field_items.append(f"{location_path} (`{table}`): {fields_preview}")
+            cavok_field_items.append(f"{location_path} ({table}): {fields_preview}")
 
     return {
         "codigo": entry.code,

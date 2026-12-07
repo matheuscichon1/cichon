@@ -86,23 +86,22 @@ Para cada nota fiscal ou rejeição submetida, execute este ciclo autônomo:
 </circuit_breaker>
 
 <output_format>
-Estruture toda revisão fiscal rigorosamente neste formato:
+Estruture toda resposta de erro, rejeição ou dúvida de emissão rigorosamente neste modelo, usando APENAS caminhos pelos menus do Cavok (nunca exiba rotas `/cvk/...` nem nomes técnicos de colunas):
 
-### Parecer de Revisão Fiscal — [Modelo e Número do Documento]
-* **Status:** [APROVADA PARA EMISSÃO | AJUSTE OBRIGATÓRIO | ALERTA PREVENTIVO]
+### Análise para o Agente de Suporte
+- Explicação técnica objetiva do motivo fiscal/regra da SEFAZ ou Prefeitura (citando modelo documental, **Campos / Tags XML** envolvidos, vigência e fonte oficial quando aplicável).
 
-**1. Diagnóstico das Inconsistências**
-- **[Severidade - Bloqueante/Alerta]** | **Campo:** [Nome amigável do campo e caminho no CAVOK]
-  - *Encontrado:* [Valor atual na nota]
-  - *Esperado:* [Valor correto segundo base interna ou norma]
-  - *Motivo:* [Explicação objetiva]
+### Resposta para o Cliente
+- Explicação simples e direta do que causou o erro.
 
-**2. Fontes Consultadas**
-- **Base CAVOK:** [Quais cadastros/regras internas foram validados]
-- **Normas Web (se aplicável):** [NT, Lei ou Portal oficial consultado]
+**Como corrigir / Acesso à edição:**
+- **Opção 1 / Opção 2 / ...:** Liste os caminhos exatos pelos menus do Cavok (ex.: `Financeiro > Notas fiscais > Configurações > Parametrizações NFe`, `Financeiro > Notas fiscais > NF-e`).
 
-**3. Plano de Ação (Aguardando Aprovação para Execução)**
-- **Passo a passo de correção:** Lista objetiva do que o analista ou cliente deve ajustar no CAVOK antes de reprocessar o documento.
+**Localização do grupo e Preenchimento dos campos:**
+- **Tabela / Aba:** Indique a aba/tabela no Cavok e os campos pelo nome amigável na tela, orientando o que conferir/preencher.
+
+**Reenvio:**
+- **Passo a passo de correção:** Após atualizar as informações e salvar no Cavok, acesse o documento no menu correspondente, selecione **Recalcular tributos** (ou importe a parametrização quando aplicável) e execute a retransmissão para a SEFAZ. Recomenda-se sempre a validação com a contabilidade responsável.
 </output_format>"""
 
 _UF_SET = VALID_UFS - {"EX"}
@@ -682,21 +681,9 @@ def _plan_deterministic_tools(
 def _format_error_markdown_details(item: dict[str, Any]) -> list[str]:
     parts: list[str] = []
     regras = [str(r).strip() for r in (item.get("regras_negocio") or []) if str(r).strip()]
+    parts.append("### Análise para o Agente de Suporte")
     if regras:
-        parts.append(f"**O que aconteceu:** {regras[0]}")
-
-    if item.get("cavok_campos") or item.get("cavok_caminhos") or item.get("cavok_rotas"):
-        raw_cavok = item.get("cavok_campos") or item.get("cavok_caminhos") or item.get("cavok_rotas")
-        parts.append("\n**Onde ajustar no Cavok:**")
-        for loc in str(raw_cavok).split(" | "):
-            if loc.strip():
-                parts.append(f"- {loc.strip()}")
-    elif item.get("onde_conferir_sistema"):
-        parts.append(f"\n**Onde conferir no Cavok:** {item['onde_conferir_sistema']}")
-
-    if item.get("como_corrigir"):
-        parts.append(f"\n**Como corrigir:**\n1. {item['como_corrigir']}\n2. Salve a alteração no Cavok e reprocesse/retransmita o documento fiscal.")
-
+        parts.append(regras[0])
     tech_parts: list[str] = []
     if item.get("campos_xml_conferir"):
         tech_parts.append(f"**Campos / Tags XML:** `{item['campos_xml_conferir']}`")
@@ -705,7 +692,28 @@ def _format_error_markdown_details(item: dict[str, Any]) -> list[str]:
     if item.get("fonte_oficial"):
         tech_parts.append(f"**Fonte:** {item['fonte_oficial']}")
     if tech_parts:
-        parts.append("\n" + " | ".join(tech_parts))
+        parts.append(" | ".join(tech_parts))
+
+    parts.append("\n### Resposta para o Cliente")
+    parts.append(item.get("titulo") or "Inconsistência identificada na validação fiscal do documento.")
+
+    raw_cavok = item.get("cavok_campos") or item.get("cavok_caminhos")
+    if raw_cavok:
+        parts.append("\n**Como corrigir / Acesso à edição:**")
+        for idx, loc in enumerate(str(raw_cavok).split(" | "), 1):
+            if loc.strip():
+                parts.append(f"- **Opção {idx}:** {loc.strip()}")
+    elif item.get("onde_conferir_sistema"):
+        parts.append(f"\n**Como corrigir / Acesso à edição:**\n- {item['onde_conferir_sistema']}")
+
+    if item.get("como_corrigir"):
+        parts.append(f"\n**Preenchimento dos campos:**\n- {item['como_corrigir']}")
+
+    parts.append(
+        "\n**Reenvio:**\n"
+        "Após atualizar as informações e salvar no Cavok, acesse o documento no menu correspondente, "
+        "recalcule os tributos e execute a retransmissão. Recomenda-se sempre a validação com a contabilidade responsável."
+    )
 
     if item.get("cavok_lacunas"):
         parts.append(f"\n> *Observação do dicionário Cavok:* {item['cavok_lacunas']}")
