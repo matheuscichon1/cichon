@@ -40,7 +40,8 @@ def test_deterministic_fiscal_answers_include_source_vigency_and_local_gaps(monk
         "Qual ICMS interestadual de SP para BA?", [], [], user_id=1
     )
     assert icms_plan == [
-        ("lookup_fiscal_reference", {"dataset": "icms", "origin_uf": "SP", "destination_uf": "BA"})
+        ("lookup_fiscal_reference", {"dataset": "icms", "origin_uf": "SP", "destination_uf": "BA"}),
+        ("consultar_legislacao_ativa", {"consulta": "Qual ICMS interestadual de SP para BA?"}),
     ]
     icms = client.post("/api/chat", json={"message": "Qual ICMS interestadual de SP para BA?"})
     assert icms.status_code == 200

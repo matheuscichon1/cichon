@@ -33,7 +33,7 @@ Seu papel é conversar naturalmente com contadores, analistas fiscais e empresá
 
 Regras obrigatórias:
 1. NUNCA invente valores de notas, impostos, dados de CNPJ, códigos CFOP/NCM ou status da SEFAZ. Sempre acione as ferramentas (tools) disponíveis.
-2. Para dúvidas abertas sobre legislação, notícias, prazos, procedimentos ou temas gerais, acione `search_web_fiscal` (e/ou `get_legislation_and_technical_notes` / `lookup_error_or_faq`) para fundamentar a resposta com fontes atualizadas da web.
+2. Para dúvidas sobre base legal, artigos, alíquotas, benefícios, Reforma Tributária ou obrigações acessórias, acione primeiro `consultar_legislacao_ativa`. Cite a norma, o dispositivo e a data de vigência retornados; se a base não encontrar dispositivo vigente, informe isso claramente e não suponha a regra. Para notícias ou temas gerais atuais, use `search_web_fiscal` como fonte complementar.
 3. NUNCA gere ou sugira consultas SQL. Toda consulta ao banco ocorre pelas ferramentas determinísticas do servidor.
 4. Segurança e isolamento: os dados do usuário, empresas e Certificado Digital A1 são gerenciados exclusivamente pelo servidor. Nunca peça senhas do certificado A1 no chat; oriente o usuário a usar o botão Configurações na barra lateral.
 5. Responda em português do Brasil (pt-BR), de forma conversacional, clara e em Markdown. Quando uma ferramenta retornar tabelas/cards, faça um resumo objetivo destacando números, status (Autorizada, Aprovada, Atenção, Rejeitada, Pendente), links de fontes e próximos passos.
@@ -43,6 +43,14 @@ Regras obrigatórias:
 """
 
 _UF_SET = VALID_UFS - {"EX"}
+_LEGAL_QUERY_TERMS = (
+    "base legal", "legisla", "lei ", "lei complementar", "emenda constitucional",
+    "artigo", "reforma tributária", "reforma tributaria", "ibs", "cbs",
+    "imposto seletivo", "benefício fiscal", "beneficio fiscal", "benefícios fiscais",
+    "beneficios fiscais", "obrigação acessória", "obrigacoes acessorias",
+    "obrigações acessórias", "obrigacao acessoria", "vigência", "vigencia",
+    "nota técnica", "nota tecnica", "nt 2026.008",
+)
 
 
 def _build_user_system_prompt(user_id: int) -> str:
@@ -145,6 +153,9 @@ def _plan_deterministic_tools(
     text = (message or "").strip()
     lower = text.lower()
     upper = text.upper()
+    is_legal_query = any(term in lower for term in _LEGAL_QUERY_TERMS) or bool(
+        re.search(r"\b(?:EC|LC|NT)\s*\d", upper)
+    )
     hist = history or []
     planned: list[tuple[str, dict[str, Any]]] = []
 
@@ -269,6 +280,7 @@ def _plan_deterministic_tools(
         if len(uf_tokens) >= 2:
             args["origin_uf"], args["destination_uf"] = uf_tokens[:2]
         planned.append(("lookup_fiscal_reference", args))
+        planned.append(("consultar_legislacao_ativa", {"consulta": text}))
         return planned, None
     if re.search(r"\biss\b", lower) or "alíquota municipal" in lower or "aliquota municipal" in lower:
         args = {"dataset": "iss"}
@@ -279,6 +291,7 @@ def _plan_deterministic_tools(
         if service_match:
             args["service_code"] = service_match.group(1)
         planned.append(("lookup_fiscal_reference", args))
+        planned.append(("consultar_legislacao_ativa", {"consulta": text}))
         return planned, None
     icms_uf_tokens = [tok for tok in re.findall(r"\b([A-Z]{2})\b", upper) if tok in _UF_SET]
     explicit_internal_icms = "alíquota interna" in lower or "aliquota interna" in lower
@@ -305,6 +318,7 @@ def _plan_deterministic_tools(
         if "conteúdo de importação" in lower or "conteudo de importacao" in lower:
             args["imported_qualifying_goods"] = True
         planned.append(("lookup_fiscal_reference", args))
+        planned.append(("consultar_legislacao_ativa", {"consulta": text}))
         return planned, None
 
     # 3. Revisão de exemplo embutido
@@ -411,7 +425,17 @@ def _plan_deterministic_tools(
 
     # 10. Rejeições / Erros SEFAZ / FAQ
     err_match = re.search(r"\b(\d{3})\b", text)
-    if any(k in lower for k in ("rejeiç", "rejeic", "erro", "chave_invalida", "cnpj_invalido", "cfop_incompativel")) or (err_match and "nota" not in lower):
+    error_question = any(
+        key in lower
+        for key in ("rejeiç", "rejeic", "erro", "chave_invalida", "cnpj_invalido", "cfop_incompativel")
+    )
+    if error_question:
+        planned.append(("lookup_error_or_faq", {"query": text}))
+        return planned, None
+    if is_legal_query:
+        planned.append(("consultar_legislacao_ativa", {"consulta": text}))
+        return planned, None
+    if err_match and "nota" not in lower:
         planned.append(("lookup_error_or_faq", {"query": text}))
         return planned, None
 
@@ -442,7 +466,8 @@ def _plan_deterministic_tools(
     if "dados cadastrais de um cnpj" in lower or lower in {"consultar cnpj", "cnpj"}:
         return [], None
 
-    # 13. Legislação UF / Notas Técnicas SEFAZ (incluindo follow-ups como "e para RJ?")
+    # 13. Base legal: pesquisar primeiro na coleção local com filtro obrigatório de vigência.
+    # 14. Legislação estadual / sincronização de Notas Técnicas (incluindo "e para RJ?")
     uf_tokens = [tok for tok in re.findall(r"\b([A-Z]{2})\b", upper) if tok in _UF_SET]
     if uf_tokens or any(k in lower for k in ("nota técnica", "nota tecnica", "notas técnicas", "notas tecnicas", "legisla", "difal")):
         args = {}
@@ -498,6 +523,14 @@ def _build_deterministic_reply(
             elif tool_name == "get_legislation_and_technical_notes" and outcome.data.get("uf_rule"):
                 rule = outcome.data["uf_rule"]
                 lines.append(f"\n{rule['client_explanation']} {rule['difal_note']}")
+            elif tool_name == "consultar_legislacao_ativa":
+                for device in outcome.data.get("dispositivos", []):
+                    excerpt = " ".join(str(device["texto"]).split())[:500]
+                    lines.append(
+                        f"\n- **{device['norma']} — {device['artigo']}** "
+                        f"(vigência: {device['vigencia']}): {excerpt} "
+                        f"[Fonte oficial]({device['url']})"
+                    )
             for f in outcome.followups:
                 if f not in followups:
                     followups.append(f)

@@ -8,6 +8,7 @@ from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from typing import Any
 
 from app.auth.db import get_conn
+from app.legal_knowledge import init_legal_schema
 from app.data.rtc_classificacao_tributaria import RTC_CLASSIFICACOES_TRIBUTARIAS
 from app.models import BatchReviewReport, ParsedInvoice
 
@@ -122,6 +123,7 @@ def init_app_db() -> None:
                 for item in RTC_CLASSIFICACOES_TRIBUTARIAS
             ],
         )
+        init_legal_schema(conn)
 
 
 def get_rtc_classification(cst: str, c_class_trib: str) -> dict[str, Any] | None:

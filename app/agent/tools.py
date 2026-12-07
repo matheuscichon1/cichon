@@ -20,6 +20,7 @@ import zipfile
 from app.accounting import generate_accounting_package
 from app.agent.attachments import extract_attachment_info
 from app.agent.fiscal_audit import audit_invoice_xml, build_audit_response
+from app.legal_knowledge import consultar_legislacao_ativa
 from app.agent.schemas import ToolResponse
 from app.agent.store import (
     get_a1_certificate_metadata,
@@ -138,6 +139,7 @@ TOOL_STATUS_LABELS: dict[str, str] = {
     "manifestar_nfe": "Executando manifestação na SEFAZ...",
     "auditar_xml_fiscal": "Auditando estrutura e conformidade fiscal do XML...",
     "diagnosticar_rejeicao_sefaz": "Diagnosticando rejeição SEFAZ e regra aplicável...",
+    "consultar_legislacao_ativa": "Consultando dispositivos legais vigentes na base fiscal...",
 }
 
 # Schemas JSON compatíveis com Gemini Function Calling (functionDeclarations)
@@ -334,6 +336,24 @@ TOOL_DECLARATIONS: list[dict[str, Any]] = [
                 "query": {"type": "string", "description": "Filtro de busca textual."},
                 "sync_live": {"type": "boolean", "description": "Se true, executa sincronização com portal SEFAZ."},
             },
+        },
+    },
+    {
+        "name": "consultar_legislacao_ativa",
+        "description": (
+            "Consulta dispositivos jurídicos vigentes na base local da EC 132/2023, LC 214/2025 e "
+            "normas/Notas Técnicas ingeridas. Sempre aplique a data de referência e cite norma, "
+            "dispositivo e vigência; não suponha conteúdo ausente da base."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "consulta": {"type": "string", "description": "Pergunta, artigo, código ou tema jurídico."},
+                "esfera": {"type": "string", "enum": ["FEDERAL", "NACIONAL", "ESTADUAL"]},
+                "uf": {"type": "string", "description": "UF para filtrar normas estaduais."},
+                "data_referencia": {"type": "string", "description": "Data de vigência YYYY-MM-DD; padrão: hoje."},
+            },
+            "required": ["consulta"],
         },
     },
     {
@@ -1931,6 +1951,28 @@ def _tool_get_legislation_and_technical_notes(args: dict[str, Any], _ctx: ToolCo
     )
 
 
+def _tool_consultar_legislacao_ativa(args: dict[str, Any], _ctx: ToolContext) -> ToolOutcome:
+    result = consultar_legislacao_ativa(
+        consulta=str(args.get("consulta") or ""),
+        esfera=str(args["esfera"]) if args.get("esfera") else None,
+        uf=str(args["uf"]) if args.get("uf") else None,
+        data_referencia=str(args["data_referencia"]) if args.get("data_referencia") else None,
+    )
+    llm_context = result["llm_context"]
+    return ToolOutcome(
+        ok=True,
+        summary=str(llm_context["resumo"]),
+        data=llm_context,
+        rich_blocks=result["ui_blocks"],
+        followups=[
+            "Consultar outro dispositivo legal",
+            "Verificar vigência de uma regra tributária",
+        ],
+        llm_context=llm_context,
+        ui_blocks=result["ui_blocks"],
+    )
+
+
 def _tool_suggest_fiscal_codes(args: dict[str, Any], _ctx: ToolContext) -> ToolOutcome:
     desc = str(args.get("description") or "").strip()
     ncms = search_ncm(query=desc, use_live_api=False).get("items", [])[:5]
@@ -2356,6 +2398,7 @@ TOOL_HANDLERS: dict[str, Callable[[dict[str, Any], ToolContext], ToolOutcome]] =
     "simulate_tax_reform": _tool_simulate_tax_reform,
     "lookup_error_or_faq": _tool_lookup_error_or_faq,
     "get_legislation_and_technical_notes": _tool_get_legislation_and_technical_notes,
+    "consultar_legislacao_ativa": _tool_consultar_legislacao_ativa,
     "suggest_fiscal_codes": _tool_suggest_fiscal_codes,
     "get_company_and_certificate_status": _tool_get_company_and_certificate_status,
     "search_web_fiscal": _tool_search_web_fiscal,
