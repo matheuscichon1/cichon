@@ -65,7 +65,7 @@ Para cada nota fiscal ou rejeição submetida, execute este ciclo autônomo:
 
 [NÍVEL 2 - AUTONOMIA PARA DIAGNÓSTICO: Gere diretamente na resposta]
 - Emitir parecer técnico de auditoria fiscal.
-- Sugerir os valores exatos de correção indicando o nome amigável dos campos na tela do CAVOK (`Módulo > Menu`, `Rota: /cvk/...`, `[Tabela]` e rótulo).
+- Sugerir os valores exatos de correção indicando o caminho pelos menus e o nome amigável dos campos na tela do Cavok (`Módulo > Menu`, `[Tabela]` e rótulo), sem exibir rotas `/cvk/...`.
 
 [NÍVEL 3 - BLOQUEIO CRÍTICO: Proibido executar sem aprovação humana explícita]
 - Alterar cadastros fiscais, alíquotas ou regras de tributação no banco de dados de produção do CAVOK.
@@ -683,21 +683,32 @@ def _format_error_markdown_details(item: dict[str, Any]) -> list[str]:
     parts: list[str] = []
     regras = [str(r).strip() for r in (item.get("regras_negocio") or []) if str(r).strip()]
     if regras:
-        parts.append(f"- **Causa / Regra:** {regras[0]}")
-    if item.get("campos_xml_conferir"):
-        parts.append(f"- **Campos / Tags XML:** `{item['campos_xml_conferir']}`")
-    if item.get("onde_conferir_sistema"):
-        parts.append(f"- **Onde conferir:** {item['onde_conferir_sistema']}")
+        parts.append(f"**O que aconteceu:** {regras[0]}")
+
     if item.get("cavok_campos") or item.get("cavok_caminhos") or item.get("cavok_rotas"):
-        parts.append(f"- **Rotas / Campos CAVOK (TXT):** {item.get('cavok_campos') or item.get('cavok_caminhos') or item.get('cavok_rotas')}")
-    if item.get("cavok_lacunas"):
-        parts.append(f"- **Lacunas dicionário CAVOK:** {item['cavok_lacunas']}")
+        raw_cavok = item.get("cavok_campos") or item.get("cavok_caminhos") or item.get("cavok_rotas")
+        parts.append("\n**Onde ajustar no Cavok:**")
+        for loc in str(raw_cavok).split(" | "):
+            if loc.strip():
+                parts.append(f"- {loc.strip()}")
+    elif item.get("onde_conferir_sistema"):
+        parts.append(f"\n**Onde conferir no Cavok:** {item['onde_conferir_sistema']}")
+
     if item.get("como_corrigir"):
-        parts.append(f"- **Como corrigir:** {item['como_corrigir']}")
+        parts.append(f"\n**Como corrigir:**\n1. {item['como_corrigir']}\n2. Salve a alteração no Cavok e reprocesse/retransmita o documento fiscal.")
+
+    tech_parts: list[str] = []
+    if item.get("campos_xml_conferir"):
+        tech_parts.append(f"**Campos / Tags XML:** `{item['campos_xml_conferir']}`")
     if item.get("vigencia"):
-        parts.append(f"- **Vigência:** {item['vigencia']}")
+        tech_parts.append(f"**Vigência:** {item['vigencia']}")
     if item.get("fonte_oficial"):
-        parts.append(f"- **Fonte:** {item['fonte_oficial']}")
+        tech_parts.append(f"**Fonte:** {item['fonte_oficial']}")
+    if tech_parts:
+        parts.append("\n" + " | ".join(tech_parts))
+
+    if item.get("cavok_lacunas"):
+        parts.append(f"\n> *Observação do dicionário Cavok:* {item['cavok_lacunas']}")
     return parts
 
 

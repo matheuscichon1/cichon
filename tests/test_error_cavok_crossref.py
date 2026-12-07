@@ -85,7 +85,7 @@ def test_crossref_surfaces_in_api_tools_and_reply() -> None:
     assert "/cvk/contabil/nfsenacional/" in (lookup.data["catalog_summary"].get("cavok_rotas") or "")
 
     reply, _ = _build_deterministic_reply("Rejeição 1037", [("diagnosticar_rejeicao_sefaz", diag)])
-    assert "**Rotas / Campos CAVOK (TXT):**" in reply
+    assert "**Onde ajustar no Cavok:**" in reply
 
 
 def test_crossref_direct_helper_handles_import_and_fuel() -> None:

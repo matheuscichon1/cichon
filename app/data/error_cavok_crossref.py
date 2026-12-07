@@ -828,13 +828,25 @@ def crossref_error_to_cavok(
     )
 
     matched_rules: list[_TopicRule] = []
+    specific_haystack = _norm(
+        " | ".join(part for part in (fields_to_check, xml_path, xml_field, title) if part)
+    )
     for rule in _TOPIC_RULES:
         if rule.models is not None and model not in rule.models:
             continue
-        if any(re.search(pattern, haystack) for pattern in rule.patterns):
+        if any(re.search(pattern, specific_haystack) for pattern in rule.patterns):
             matched_rules.append(rule)
             if rule.id == "nfce_sem_rota_txt":
                 break
+
+    if not matched_rules:
+        for rule in _TOPIC_RULES:
+            if rule.models is not None and model not in rule.models:
+                continue
+            if any(re.search(pattern, haystack) for pattern in rule.patterns):
+                matched_rules.append(rule)
+                if rule.id == "nfce_sem_rota_txt":
+                    break
 
     if not matched_rules:
         if model in {"NF-E", "NF-E/NFC-E"}:

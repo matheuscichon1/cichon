@@ -1344,20 +1344,20 @@ def _summarize_catalog_entry(entry: ErrorCatalogEntry) -> dict[str, Any]:
     cavok_gaps = list(crossref.get("gap_notes") or [])
     cavok_field_items: list[str] = []
     cavok_paths: list[str] = []
-    for mapping in crossref.get("mappings") or []:
+    for mapping in (crossref.get("mappings") or [])[:3]:
         module = mapping.get("module", "")
         menu = mapping.get("menu", "")
         route = mapping.get("route", "")
         table = mapping.get("table", "")
         fields_preview = ", ".join(
-            f"`{item['field']}` ({item['label']})"
-            for item in (mapping.get("fields") or [])[:6]
+            f"{item['label']} (`{item['field']}`)"
+            for item in (mapping.get("fields") or [])[:4]
         )
         location_path = f"{module} > {menu}" if module and menu else (menu or route)
-        if route:
-            cavok_paths.append(f"{location_path} (`{route}` | `{table}`)")
-        if route and fields_preview:
-            cavok_field_items.append(f"{location_path} (`{route}` | `{table}`): {fields_preview}")
+        if location_path:
+            cavok_paths.append(f"{location_path} (`{table}`)")
+        if location_path and fields_preview:
+            cavok_field_items.append(f"{location_path} (`{table}`): {fields_preview}")
 
     return {
         "codigo": entry.code,
@@ -1883,19 +1883,18 @@ def _tool_lookup_cavok_dictionary(args: dict[str, Any], _ctx: ToolContext) -> To
         by_location: dict[tuple[str, str, str, str], list[str]] = {}
         table_rows: list[dict[str, str]] = []
         for item in reference["matches"]:
-            key = (item["module"], item["menu"], item["route"], item["table"])
+            key = (item["module"], item["menu"], item["table"])
             by_location.setdefault(key, []).append(f"{item['label']} (`{item['name']}`)")
             table_rows.append(
                 {
                     "caminho": f"{item['module']} > {item['menu']}",
-                    "rota": item["route"],
                     "tabela": item["table"],
                     "campo": f"{item['label']} (`{item['name']}`)",
                 }
             )
         location_lines = [
-            f"- **{mod} > {menu}** (`{route}` | `{table}`): " + ", ".join(fields)
-            for (mod, menu, route, table), fields in by_location.items()
+            f"- **{mod} > {menu}** (`{table}`): " + ", ".join(fields)
+            for (mod, menu, table), fields in by_location.items()
         ]
         summary = (
             f"**Onde ajustar no Cavok** ({reference['total_matches']} campo(s) encontrado(s) em `{reference['source_document']}`):\n"
@@ -1908,7 +1907,6 @@ def _tool_lookup_cavok_dictionary(args: dict[str, Any], _ctx: ToolContext) -> To
                 "data": {
                     "columns": [
                         {"key": "caminho", "label": "Módulo > Menu"},
-                        {"key": "rota", "label": "Rota"},
                         {"key": "tabela", "label": "Tabela"},
                         {"key": "campo", "label": "Campo (Rótulo / ID)"},
                     ],
@@ -1918,7 +1916,7 @@ def _tool_lookup_cavok_dictionary(args: dict[str, Any], _ctx: ToolContext) -> To
         )
     else:
         route_lines = [
-            f"- **{item['module']} > {item['menu']}** (`{item['path']}`)"
+            f"- **{item['module']} > {item['menu']}**"
             for item in reference["routes"]
         ]
         summary = (
