@@ -1,4 +1,5 @@
 import json
+from datetime import date
 
 from app.agent.tools import TOOL_DECLARATIONS, TOOL_HANDLERS, ToolOutcome
 from app.agent.orchestrator import (
@@ -10,9 +11,18 @@ from app.auth import db as auth_db
 from app.legal_knowledge import (
     _split_chunks,
     consultar_legislacao_ativa,
+    get_applicable_legislation_updates,
     init_legal_schema,
     ingerir_legislacao_oficial,
 )
+import app.legislative_collectors as legislative_collectors
+from app.legislative_collectors import (
+    _extract_signatories,
+    _revoked_ricms_articles,
+    active_company_ufs,
+    coletar_convenios_icms_confaz,
+)
+from app.routers.fiscal_alerts import _weekly_legislation_alert
 
 
 def _insert_norm(
@@ -185,3 +195,222 @@ def test_legal_search_returns_empty_result_without_inventing_devices(monkeypatch
     assert result["llm_context"]["dispositivos"] == []
     assert "Nenhum dispositivo vigente" in result["llm_context"]["resumo"]
     assert result["ui_blocks"][1]["data"]["rows"] == []
+
+
+def _convenio(number: str, signatories: list[str], text: str) -> dict:
+    return {
+        "tipo": "CONVENIO_ICMS",
+        "numero": number,
+        "ano": 2026,
+        "titulo": f"Convênio ICMS {number}/2026",
+        "esfera": "NACIONAL",
+        "data_publicacao": "2026-01-01",
+        "inicio_vigencia": "2026-01-01",
+        "status_vigencia": "VIGENTE",
+        "url_oficial": f"https://confaz.example/{number}",
+        "ufs_signatarias": signatories,
+    }
+
+
+def test_convenio_signatories_filter_search_by_company_uf(monkeypatch, tmp_path):
+    monkeypatch.setattr(auth_db, "DB_PATH", tmp_path / "signatories.db")
+    ingerir_legislacao_oficial(
+        _convenio("010", ["SP"], "Cláusula primeira. Regra de ICMS interestadual."),
+        "Cláusula primeira. Regra de ICMS interestadual.",
+    )
+    ingerir_legislacao_oficial(
+        _convenio("011", ["PR", "SC"], "Cláusula primeira. Regra de ICMS interestadual."),
+        "Cláusula primeira. Regra de ICMS interestadual.",
+    )
+    result = consultar_legislacao_ativa(
+        "regra de ICMS interestadual", data_referencia="2026-03-01", ufs=["PR"]
+    )
+
+    assert [item["norma"] for item in result["llm_context"]["dispositivos"]] == [
+        "Convênio ICMS 011/2026 (CONVENIO_ICMS 011/2026)"
+    ]
+
+
+def test_updated_ricms_inactivates_removed_article_and_records_amending_decree(
+    monkeypatch, tmp_path
+):
+    monkeypatch.setattr(auth_db, "DB_PATH", tmp_path / "ricms.db")
+    today = date.today().isoformat()
+    ricms = {
+        "tipo": "RICMS", "numero": "7871", "ano": 2017, "titulo": "RICMS Paraná",
+        "esfera": "ESTADUAL", "uf": "PR", "data_publicacao": "2017-09-29",
+        "inicio_vigencia": "2017-10-01", "status_vigencia": "VIGENTE",
+        "url_oficial": "https://example.gov/ricms",
+    }
+    decree = {
+        "tipo": "DECRETO_ESTADUAL", "numero": "123", "ano": date.today().year,
+        "titulo": "Decreto Estadual 123/2026", "esfera": "ESTADUAL", "uf": "PR",
+        "data_publicacao": today, "inicio_vigencia": today, "status_vigencia": "VIGENTE",
+        "url_oficial": "https://example.gov/decreto-123",
+    }
+
+    class FakeRicmsCollector:
+        def __init__(self, _uf):
+            pass
+
+        def collect(self):
+            return [
+                legislative_collectors.LegislativeDocument(
+                    ricms,
+                    "<p>Art. 1º Regra geral.</p><p>Art. 2º Regra substituída.</p>",
+                ),
+                legislative_collectors.LegislativeDocument(
+                    decree, "O Decreto Estadual 123/2026 revoga o art. 2º do RICMS."
+                ),
+            ]
+
+    monkeypatch.setattr(legislative_collectors, "coletar_convenios_icms_confaz", lambda: [])
+    monkeypatch.setattr(
+        legislative_collectors, "RICMS_COLLECTORS", {"PR": FakeRicmsCollector}
+    )
+    legislative_collectors.run_legislative_sync(["PR"])
+
+    with auth_db.get_conn() as conn:
+        removed = conn.execute(
+            """
+            SELECT ativo, fim_vigencia, norma_revogadora
+            FROM legislacao_dispositivos WHERE identificador LIKE 'Art. 2%'
+            """
+        ).fetchone()
+    assert removed["ativo"] == 0
+    assert removed["fim_vigencia"] == today
+    assert removed["norma_revogadora"] == "Decreto Estadual 123/2026"
+
+
+def test_weekly_legislation_alerts_only_include_company_uf(monkeypatch, tmp_path):
+    monkeypatch.setattr(auth_db, "DB_PATH", tmp_path / "alerts.db")
+    with auth_db.get_conn() as conn:
+        conn.execute(
+            """
+            CREATE TABLE companies (
+                id INTEGER PRIMARY KEY, user_id INTEGER, cnpj TEXT, razao_social TEXT,
+                uf TEXT
+            )
+            """
+        )
+        conn.executemany(
+            "INSERT INTO companies (id, user_id, cnpj, razao_social, uf) VALUES (?, ?, ?, ?, ?)",
+            [(1, 21, "1", "Empresa PR", "PR"), (2, 22, "2", "Empresa SP", "SP")],
+        )
+    today = date.today().isoformat()
+    for metadata, content in (
+        (
+            _convenio("020", ["SP"], "Cláusula primeira. Regra de ICMS específica."),
+            "Cláusula primeira. Regra de ICMS específica.",
+        ),
+        (
+            _convenio("021", ["PR"], "Cláusula primeira. Regra de ICMS paranaense."),
+            "Cláusula primeira. Regra de ICMS paranaense.",
+        ),
+    ):
+        metadata["data_publicacao"] = today
+        metadata["inicio_vigencia"] = today
+        ingerir_legislacao_oficial(metadata, content)
+
+    assert active_company_ufs(21) == ["PR"]
+    updates = get_applicable_legislation_updates(["PR"], since=date.today())
+    assert [item["numero"] for item in updates] == ["021"]
+    alert = _weekly_legislation_alert(["PR"], today=date.today())
+    assert alert is not None
+    assert "021" in alert["data"]["description"]
+    assert "020" not in alert["data"]["description"]
+
+
+def test_legacy_norm_migration_preserves_device_foreign_key(monkeypatch, tmp_path):
+    monkeypatch.setattr(auth_db, "DB_PATH", tmp_path / "legacy.db")
+    with auth_db.get_conn() as conn:
+        conn.executescript(
+            """
+            CREATE TABLE legislacao_normas (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                tipo TEXT NOT NULL CHECK(tipo IN ('LEI_COMPLEMENTAR', 'EMENDA_CONSTITUCIONAL')),
+                numero TEXT NOT NULL, ano INTEGER NOT NULL, titulo TEXT NOT NULL,
+                esfera TEXT NOT NULL CHECK(esfera IN ('FEDERAL', 'NACIONAL', 'ESTADUAL')),
+                uf TEXT, data_publicacao TEXT NOT NULL, inicio_vigencia TEXT NOT NULL,
+                fim_vigencia TEXT,
+                status_vigencia TEXT NOT NULL CHECK(status_vigencia IN
+                    ('VIGENTE', 'PARCIALMENTE_REVOGADA', 'REVOGADA', 'EM_VACATIO')),
+                norma_revogadora TEXT, url_oficial TEXT NOT NULL, hash_conteudo TEXT NOT NULL,
+                atualizado_em TEXT NOT NULL
+            );
+            CREATE TABLE legislacao_dispositivos (
+                id INTEGER PRIMARY KEY, norma_id INTEGER NOT NULL
+                    REFERENCES legislacao_normas(id) ON DELETE CASCADE,
+                identificador TEXT NOT NULL, texto_vigente TEXT NOT NULL,
+                assunto_tags TEXT NOT NULL DEFAULT '[]', embedding TEXT NOT NULL DEFAULT '[]',
+                ativo INTEGER NOT NULL DEFAULT 1,
+                UNIQUE(norma_id, identificador)
+            );
+            INSERT INTO legislacao_normas
+                (id, tipo, numero, ano, titulo, esfera, data_publicacao, inicio_vigencia,
+                 status_vigencia, url_oficial, hash_conteudo, atualizado_em)
+            VALUES
+                (1, 'LEI_COMPLEMENTAR', '1', 2025, 'Lei antiga', 'NACIONAL',
+                 '2025-01-01', '2025-01-01', 'VIGENTE', 'https://example.gov/1',
+                 'hash', '2025-01-01');
+            INSERT INTO legislacao_dispositivos
+                (id, norma_id, identificador, texto_vigente)
+            VALUES (1, 1, 'Art. 1º', 'Texto preservado');
+            """
+        )
+    with auth_db.get_conn() as conn:
+        init_legal_schema(conn)
+        device = conn.execute(
+            "SELECT norma_id, texto_vigente FROM legislacao_dispositivos WHERE id=1"
+        ).fetchone()
+        violations = conn.execute("PRAGMA foreign_key_check").fetchall()
+        columns = {
+            row["name"] for row in conn.execute(
+                "PRAGMA table_info(legislacao_normas)"
+            ).fetchall()
+        }
+
+    assert dict(device) == {"norma_id": 1, "texto_vigente": "Texto preservado"}
+    assert violations == []
+    assert "ufs_signatarias" in columns
+
+
+def test_confaz_collector_extracts_states_from_official_convenio_page():
+    class FakeResponse:
+        def __init__(self, text: str):
+            self.text = text
+            self.content = text.encode()
+            self.is_success = True
+
+        def raise_for_status(self):
+            return None
+
+    class FakeClient:
+        def get(self, url: str):
+            if url.endswith("/2026"):
+                return FakeResponse(
+                    '<a href="/legislacao/convenios/2026/CV008_26">Convênio ICMS 008/2026</a>'
+                )
+            if url.endswith("/CV008_26"):
+                return FakeResponse(
+                    "<html><body><p>Convênio ICMS 008/2026</p>"
+                    "<p>Publicado no DOU em 02/01/2026.</p>"
+                    "<p>Estados do Paraná e São Paulo.</p>"
+                    "<p>Substituição tributária do ICMS-ST.</p></body></html>"
+                )
+            return FakeResponse("<html><body>Convênio ICMS 142/2018.</body></html>")
+
+    documents = coletar_convenios_icms_confaz(current_year=2026, client=FakeClient())
+    collected = next(item for item in documents if item.metadata["numero"] == "008")
+
+    assert collected.metadata["ufs_signatarias"] == ["PR", "SP"]
+    assert collected.metadata["data_publicacao"] == "2026-01-02"
+    assert "ICMS-ST" in collected.metadata["assunto_tags"]
+    assert _extract_signatories("Estados: Mato Grosso do Sul.") == ["MS"]
+    assert _revoked_ricms_articles("Fica revogado o art. 12 e 13 do RICMS.", {}) == [
+        "Art. 12",
+        "Art. 13",
+    ]
+    assert _revoked_ricms_articles(
+        "Fica revogado o inciso II do art. 12 do RICMS.", {}
+    ) == []

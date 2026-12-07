@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 
 from fastapi import APIRouter, Depends
 
 from app.agent.store import get_a1_certificate_metadata
 from app.dependencies import require_current_user
+from app.legal_knowledge import get_applicable_legislation_updates
+from app.legislative_collectors import active_company_ufs
 from app.storage import query_analyzed_notes
 from app.validators.external_apis import lookup_cnpj_brasilapi
 
@@ -34,9 +36,36 @@ def _parse_openssl_date(value: str) -> datetime | None:
     return None
 
 
+def _weekly_legislation_alert(
+    ufs: list[str],
+    today: date | None = None,
+) -> dict[str, object] | None:
+    current_date = today or date.today()
+    updates = get_applicable_legislation_updates(
+        ufs, since=current_date - timedelta(days=7)
+    )
+    if not updates:
+        return None
+    names = ", ".join(item["titulo"] for item in updates[:3])
+    return {
+        "type": "alert_banner",
+        "title": "Atualizações legislativas aplicáveis",
+        "data": {
+            "severity": "info",
+            "title": f"{len(updates)} atualização(ões) legislativa(s) nesta semana",
+            "description": names,
+            "action_query": "Consultar as atualizações legislativas aplicáveis à minha UF",
+        },
+    }
+
+
 @router.get("/alerts")
 def fiscal_alerts(user_id: int = Depends(require_current_user)):
     alerts: list[dict[str, object]] = []
+
+    legislation_alert = _weekly_legislation_alert(active_company_ufs(user_id))
+    if legislation_alert:
+        alerts.append(legislation_alert)
 
     cert = get_a1_certificate_metadata(user_id)
     if cert.get("configured"):

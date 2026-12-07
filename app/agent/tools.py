@@ -341,8 +341,9 @@ TOOL_DECLARATIONS: list[dict[str, Any]] = [
     {
         "name": "consultar_legislacao_ativa",
         "description": (
-            "Consulta dispositivos jurídicos vigentes na base local da EC 132/2023, LC 214/2025 e "
-            "normas/Notas Técnicas ingeridas. Sempre aplique a data de referência e cite norma, "
+            "Consulta dispositivos jurídicos vigentes na base local, incluindo normas federais, "
+            "Convênios ICMS do CONFAZ, RICMS e decretos estaduais ingeridos. Filtra por UF explícita "
+            "ou pelo perfil tributário da empresa. Sempre aplique a data de referência e cite norma, "
             "dispositivo e vigência; não suponha conteúdo ausente da base."
         ),
         "parameters": {
@@ -1952,11 +1953,27 @@ def _tool_get_legislation_and_technical_notes(args: dict[str, Any], _ctx: ToolCo
 
 
 def _tool_consultar_legislacao_ativa(args: dict[str, Any], _ctx: ToolContext) -> ToolOutcome:
+    requested_uf = str(args["uf"]).upper() if args.get("uf") else None
+    profile_ufs: list[str] = []
+    if not requested_uf:
+        with get_conn() as conn:
+            has_companies = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='companies'"
+            ).fetchone()
+            if has_companies:
+                profile_ufs = [
+                    str(row["uf"]).upper()
+                    for row in conn.execute(
+                        "SELECT DISTINCT uf FROM companies WHERE user_id = ? AND trim(uf) != ''",
+                        (_ctx.user_id,),
+                    ).fetchall()
+                ]
     result = consultar_legislacao_ativa(
         consulta=str(args.get("consulta") or ""),
         esfera=str(args["esfera"]) if args.get("esfera") else None,
-        uf=str(args["uf"]) if args.get("uf") else None,
+        uf=requested_uf,
         data_referencia=str(args["data_referencia"]) if args.get("data_referencia") else None,
+        ufs=profile_ufs,
     )
     llm_context = result["llm_context"]
     return ToolOutcome(

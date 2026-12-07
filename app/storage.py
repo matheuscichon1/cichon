@@ -123,6 +123,7 @@ def init_app_db() -> None:
                 for item in RTC_CLASSIFICACOES_TRIBUTARIAS
             ],
         )
+    with get_conn() as conn:
         init_legal_schema(conn)
 
 

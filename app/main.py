@@ -2,6 +2,7 @@
 
 import asyncio
 from contextlib import asynccontextmanager
+import logging
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
@@ -25,6 +26,7 @@ from app.routers.fiscal_tables import router as fiscal_tables_router
 from app.routers.fiscal_alerts import router as fiscal_alerts_router
 from app.routers.review import router as review_router
 from app.routers.settings import router as settings_router
+from app.legislative_collectors import run_legislative_sync
 from app.scrapers.faq_scraper import run_faq_scraper
 from app.scrapers.sefaz_scraper import run_sefaz_scraper
 from app.storage import init_app_db
@@ -37,6 +39,7 @@ FRONTEND_DIST = PROJECT_ROOT / "frontend" / "dist"
 FRONTEND_ASSETS = FRONTEND_DIST / "assets"
 WEB_DIR = BASE_DIR / "web"
 STATIC_DIR = WEB_DIR / "static"
+logger = logging.getLogger("cichon.app")
 
 async def _daily_legislation_scheduler() -> None:
     """Executa a cada 2 horas (7200s) a varredura automática de legislações, NTs e FAQs fiscais."""
@@ -49,13 +52,27 @@ async def _daily_legislation_scheduler() -> None:
             pass
 
 
+async def _weekly_legislation_scheduler() -> None:
+    """Atualiza normas CONFAZ e RICMS semanalmente."""
+    while True:
+        await asyncio.sleep(7 * 24 * 60 * 60)
+        try:
+            await asyncio.to_thread(run_legislative_sync)
+        except Exception:
+            logger.exception("Falha ao executar a sincronização legislativa semanal.")
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    task = asyncio.create_task(_daily_legislation_scheduler())
+    tasks = [
+        asyncio.create_task(_daily_legislation_scheduler()),
+        asyncio.create_task(_weekly_legislation_scheduler()),
+    ]
     try:
         yield
     finally:
-        task.cancel()
+        for task in tasks:
+            task.cancel()
 
 
 app = FastAPI(
