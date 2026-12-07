@@ -289,7 +289,9 @@ def test_weekly_legislation_alerts_only_include_company_uf(monkeypatch, tmp_path
             """
             CREATE TABLE companies (
                 id INTEGER PRIMARY KEY, user_id INTEGER, cnpj TEXT, razao_social TEXT,
-                uf TEXT
+                uf TEXT, regime_tributario TEXT NOT NULL DEFAULT 'Simples Nacional',
+                atividade_principal TEXT NOT NULL DEFAULT '',
+                regras_especificas TEXT NOT NULL DEFAULT ''
             )
             """
         )

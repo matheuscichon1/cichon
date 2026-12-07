@@ -108,11 +108,17 @@ def create_company(payload: CompanyCreate, user_id: int = Depends(require_curren
     with get_conn() as conn:
         conn.execute(
             """
-            INSERT OR REPLACE INTO companies (
+            INSERT INTO companies (
                 user_id, cnpj, razao_social, uf, regime_tributario,
                 atividade_principal, regras_especificas, created_at
             )
             VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(user_id, cnpj) DO UPDATE SET
+                razao_social=excluded.razao_social,
+                uf=excluded.uf,
+                regime_tributario=excluded.regime_tributario,
+                atividade_principal=excluded.atividade_principal,
+                regras_especificas=excluded.regras_especificas
             """,
             (
                 user_id,

@@ -10,6 +10,7 @@ from typing import Any
 from app.auth.db import get_conn
 from app.legal_knowledge import init_legal_schema
 from app.data.rtc_classificacao_tributaria import RTC_CLASSIFICACOES_TRIBUTARIAS
+from app.legislative_impacts import init_impact_schema, persist_invoice_items
 from app.models import BatchReviewReport, ParsedInvoice
 
 
@@ -125,6 +126,7 @@ def init_app_db() -> None:
         )
     with get_conn() as conn:
         init_legal_schema(conn)
+        init_impact_schema(conn)
 
 
 def get_rtc_classification(cst: str, c_class_trib: str) -> dict[str, Any] | None:
@@ -199,6 +201,7 @@ def save_batch_report(
     parsed_map = parsed_invoices or {}
     with get_conn() as conn:
         _ensure_analyzed_notes_columns(conn)
+        init_impact_schema(conn)
         for doc in report.reports:
             summary = doc.summary
             counts = doc.counts or {}
@@ -223,7 +226,7 @@ def save_batch_report(
                 meta["has_protocol"] = 1
 
             findings_payload = [f.model_dump() for f in doc.issues]
-            conn.execute(
+            inserted = conn.execute(
                 """
                 INSERT INTO analyzed_notes (
                     user_id, filename, doc_type, chave_acesso, numero, serie,
@@ -257,6 +260,14 @@ def save_batch_report(
                     meta["impostos_json"],
                 ),
             )
+            invoice = parsed_map.get(doc.filename)
+            if invoice is not None:
+                persist_invoice_items(
+                    conn,
+                    user_id=user_id,
+                    analyzed_note_id=int(inserted.lastrowid),
+                    invoice=invoice,
+                )
 
 
 def query_analyzed_notes(

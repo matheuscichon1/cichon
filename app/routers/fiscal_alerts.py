@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends
 from app.agent.store import get_a1_certificate_metadata
 from app.dependencies import require_current_user
 from app.legal_knowledge import get_applicable_legislation_updates
+from app.legislative_impacts import get_legislative_impacts
 from app.legislative_collectors import active_company_ufs
 from app.storage import query_analyzed_notes
 from app.validators.external_apis import lookup_cnpj_brasilapi
@@ -59,10 +60,57 @@ def _weekly_legislation_alert(
     }
 
 
+def _impact_banners(user_id: int) -> list[dict[str, object]]:
+    impacts = get_legislative_impacts(user_id, unread_only=True, limit=50)
+    banners = []
+    for impact in impacts:
+        risk = str(impact["nivel_risco"])
+        if risk not in {"ALTO", "MEDIO"}:
+            continue
+        matching = impact["motivos_match"]
+        ncms = matching.get("ncms_afetados", [])
+        amount = float(matching.get("volume_financeiro_90d") or 0)
+        amount_text = f"R$ {amount:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+        if impact["tipo"] == "NOTA_TECNICA":
+            norm_reference = f"NT {impact['numero']}"
+        elif impact["tipo"] == "CONVENIO_ICMS":
+            norm_reference = f"Convênio ICMS {impact['numero']}/{impact['ano']}"
+        elif impact["tipo"] == "RICMS":
+            norm_reference = f"RICMS-{impact['uf']}"
+        else:
+            norm_reference = (
+                f"{impact['norma_titulo']} {impact['numero']}/{impact['ano']}"
+            )
+        banners.append(
+            {
+                "type": "alert_banner",
+                "title": f"Impacto Tributário Detectado: {norm_reference}",
+                "data": {
+                    "severity": "critical" if risk == "ALTO" else "warning",
+                    "title": (
+                        f"Impacto Tributário Detectado: {norm_reference} afeta "
+                        f"{len(ncms)} NCM(s) da sua operação"
+                    ),
+                    "description": (
+                        f"Produtos afetados somam {amount_text} nos últimos 90 dias "
+                        f"no regime {impact['regime_tributario']} ({impact['uf']}). "
+                        f"{impact['resumo_impacto']}"
+                    ),
+                    "action_query": (
+                        f"Analise detalhadamente o impacto legislativo de {norm_reference} "
+                        f"nos meus NCMs e me diga o que ajustar"
+                    ),
+                },
+            }
+        )
+    return banners
+
+
 @router.get("/alerts")
 def fiscal_alerts(user_id: int = Depends(require_current_user)):
     alerts: list[dict[str, object]] = []
 
+    alerts.extend(_impact_banners(user_id))
     legislation_alert = _weekly_legislation_alert(active_company_ufs(user_id))
     if legislation_alert:
         alerts.append(legislation_alert)

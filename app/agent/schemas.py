@@ -21,6 +21,7 @@ class RichBlock(BaseModel):
 
     type: Literal[
         "kpi_grid",
+        "kpi_row",
         "table",
         "badges",
         "issue_list",

@@ -7,6 +7,7 @@ from decimal import Decimal
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from fastapi.responses import Response
+from lxml import etree
 
 from app.dependencies import require_current_user
 from app.models import BatchReviewReport
@@ -66,7 +67,14 @@ async def review_uploaded_xmls(
         raise HTTPException(status_code=400, detail="Nenhum arquivo XML válido encontrado no envio.")
 
     report = review_batch(loaded_files, xsd_bytes=xsd_bytes)
-    save_batch_report(user_id, report)
+    parsed_invoices = {}
+    for filename, content in loaded_files:
+        try:
+            _root, invoice = parse_invoice_xml(content, filename=filename)
+            parsed_invoices[filename] = invoice
+        except (etree.XMLSyntaxError, ValueError):
+            continue
+    save_batch_report(user_id, report, parsed_invoices=parsed_invoices)
     return report
 
 
@@ -79,7 +87,11 @@ def review_sample(
     if sample_id == "todos":
         batch = [(name, xml.encode("utf-8")) for name, xml in SAMPLES.values()]
         report = review_batch(batch)
-        save_batch_report(user_id, report)
+        parsed_invoices = {
+            filename: parse_invoice_xml(content, filename)[1]
+            for filename, content in batch
+        }
+        save_batch_report(user_id, report, parsed_invoices=parsed_invoices)
         return report
 
     aliases = {"nfe": "nfe_erros", "nfse": "nfse_erros"}
@@ -90,7 +102,8 @@ def review_sample(
 
     filename, xml = sample
     report = review_batch([(filename, xml.encode("utf-8"))])
-    save_batch_report(user_id, report)
+    parsed_invoice = parse_invoice_xml(xml.encode("utf-8"), filename)[1]
+    save_batch_report(user_id, report, parsed_invoices={filename: parsed_invoice})
     return report
 
 

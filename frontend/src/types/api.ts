@@ -15,6 +15,7 @@ export interface ToolEvent {
 export interface RichBlock {
   type:
     | 'kpi_grid'
+    | 'kpi_row'
     | 'table'
     | 'badges'
     | 'issue_list'

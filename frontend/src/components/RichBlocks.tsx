@@ -219,7 +219,7 @@ export function RichBlocks({
       {blocks.map((block, idx) => {
         const blockData: Record<string, unknown> =
           Object.keys(block.data || {}).length > 0 ? block.data : { ...block };
-        if (block.type === 'kpi_grid') {
+        if (block.type === 'kpi_grid' || block.type === 'kpi_row') {
           const cards = (blockData.cards as Array<{ label: string; value: string; tone?: string }>) || [];
           return (
             <div key={idx} className="rich-card">

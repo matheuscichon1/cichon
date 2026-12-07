@@ -21,6 +21,7 @@ from app.accounting import generate_accounting_package
 from app.agent.attachments import extract_attachment_info
 from app.agent.fiscal_audit import audit_invoice_xml, build_audit_response
 from app.legal_knowledge import consultar_legislacao_ativa
+from app.legislative_impacts import get_legislative_impacts, mark_legislative_impact_read
 from app.agent.schemas import ToolResponse
 from app.agent.store import (
     get_a1_certificate_metadata,
@@ -106,6 +107,7 @@ PRIVATE_DATA_TOOLS = {
     "get_company_and_certificate_status",
     "learn_from_attachments",
     "search_learned_knowledge",
+    "consultar_impactos_legislativos",
     "gerar_pacote_contabil",
     "preparar_manifestacao_destinatario",
     "manifestar_nfe",
@@ -140,6 +142,7 @@ TOOL_STATUS_LABELS: dict[str, str] = {
     "auditar_xml_fiscal": "Auditando estrutura e conformidade fiscal do XML...",
     "diagnosticar_rejeicao_sefaz": "Diagnosticando rejeição SEFAZ e regra aplicável...",
     "consultar_legislacao_ativa": "Consultando dispositivos legais vigentes na base fiscal...",
+    "consultar_impactos_legislativos": "Analisando impactos legislativos no perfil da empresa...",
 }
 
 # Schemas JSON compatíveis com Gemini Function Calling (functionDeclarations)
@@ -355,6 +358,26 @@ TOOL_DECLARATIONS: list[dict[str, Any]] = [
                 "data_referencia": {"type": "string", "description": "Data de vigência YYYY-MM-DD; padrão: hoje."},
             },
             "required": ["consulta"],
+        },
+    },
+    {
+        "name": "consultar_impactos_legislativos",
+        "description": (
+            "Lista os impactos de normas legislativas nas empresas do usuário autenticado. "
+            "Pode marcar um impacto específico como lido usando marcar_lido_id."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "apenas_nao_lidos": {
+                    "type": "boolean",
+                    "description": "Quando true, retorna somente alertas ainda não lidos.",
+                },
+                "marcar_lido_id": {
+                    "type": "integer",
+                    "description": "ID do impacto a marcar como lido, se solicitado pelo usuário.",
+                },
+            },
         },
     },
     {
@@ -1952,6 +1975,143 @@ def _tool_get_legislation_and_technical_notes(args: dict[str, Any], _ctx: ToolCo
     )
 
 
+def _tool_consultar_impactos_legislativos(args: dict[str, Any], ctx: ToolContext) -> ToolOutcome:
+    impact_id = args.get("marcar_lido_id")
+    if impact_id is not None:
+        if isinstance(impact_id, bool) or not isinstance(impact_id, int) or impact_id < 1:
+            return ToolOutcome(
+                ok=False,
+                summary="O identificador do impacto a marcar como lido é inválido.",
+                data={"error": "INVALID_IMPACT_ID"},
+                rich_blocks=[],
+                followups=[],
+            )
+        updated = mark_legislative_impact_read(ctx.user_id, impact_id)
+        if not updated:
+            return ToolOutcome(
+                ok=False,
+                summary="Impacto não encontrado para as empresas deste usuário.",
+                data={"error": "IMPACT_NOT_FOUND"},
+                rich_blocks=[],
+                followups=[],
+            )
+        return ToolOutcome(
+            ok=True,
+            summary=f"Impacto legislativo {impact_id} marcado como lido.",
+            data={"impacto_id": impact_id, "lido": True},
+            rich_blocks=[
+                {
+                    "type": "alert_banner",
+                    "severity": "info",
+                    "title": "Impacto marcado como lido",
+                    "description": "O alerta foi removido da lista de pendências.",
+                }
+            ],
+            followups=["Consultar outros impactos legislativos"],
+        )
+
+    only_unread = args.get("apenas_nao_lidos", True)
+    if not isinstance(only_unread, bool):
+        return ToolOutcome(
+            ok=False,
+            summary="apenas_nao_lidos deve ser booleano.",
+            data={"error": "INVALID_UNREAD_FILTER"},
+            rich_blocks=[],
+            followups=[],
+        )
+    impacts = get_legislative_impacts(ctx.user_id, unread_only=only_unread, limit=100)
+    exposed_ncms = {
+        ncm
+        for impact in impacts
+        for ncm in impact["motivos_match"].get("ncms_afetados", [])
+    }
+    exposed_value = sum(
+        float(impact["motivos_match"].get("volume_financeiro_90d") or 0)
+        for impact in impacts
+    )
+    columns = [
+        {"key": "norma", "label": "Norma"},
+        {"key": "ncms", "label": "NCMs Afetados", "format": "monospace"},
+        {"key": "volume", "label": "Volume 90d"},
+        {"key": "risco", "label": "Risco", "format": "badge"},
+        {"key": "acao", "label": "Ação Recomendada"},
+    ]
+    rows = []
+    for impact in impacts:
+        matching = impact["motivos_match"]
+        risk = impact["nivel_risco"]
+        risk_variant = {"ALTO": "danger", "MEDIO": "warning", "BAIXO": "success"}.get(
+            risk, "neutral"
+        )
+        rows.append(
+            {
+                "norma": (
+                    f"{impact['norma_titulo']} "
+                    f"({impact['tipo']} {impact['numero']}/{impact['ano']})"
+                ),
+                "ncms": ", ".join(matching.get("ncms_afetados", [])) or "Impacto estrutural",
+                "volume": _format_currency(matching.get("volume_financeiro_90d")),
+                "risco": {"label": risk, "variant": risk_variant},
+                "acao": impact["acao_recomendada"],
+                "row_actions": (
+                    [
+                        {
+                            "label": "Marcar como lido",
+                            "icon": "check-circle",
+                            "action_type": "send_query",
+                            "payload": (
+                                f"Marcar impacto legislativo {impact['id']} como lido"
+                            ),
+                        }
+                    ]
+                    if not impact["lido"]
+                    else []
+                ),
+            }
+        )
+    blocks = [
+        {
+            "type": "kpi_row",
+            "title": "Exposição tributária identificada",
+            "data": {
+                "cards": [
+                    {"label": "NCMs expostos", "value": str(len(exposed_ncms)), "tone": "warning"},
+                    {"label": "Volume financeiro 90d", "value": _format_currency(exposed_value), "tone": "accent"},
+                    {"label": "Impactos listados", "value": str(len(impacts)), "tone": "neutral"},
+                ]
+            },
+        }
+    ]
+    if rows:
+        blocks.append(
+            {
+                "type": "table",
+                "title": "Impactos legislativos da sua operação",
+                "data": {"columns": columns, "rows": rows},
+            }
+        )
+    else:
+        blocks.append(
+            {
+                "type": "alert_banner",
+                "severity": "info",
+                "title": "Nenhum impacto legislativo pendente",
+                "description": (
+                    "Não há impactos não lidos para as empresas do seu perfil."
+                    if only_unread
+                    else "Não há impactos legislativos registrados para as empresas do seu perfil."
+                ),
+            }
+        )
+    return ToolOutcome(
+        ok=True,
+        summary=f"{len(impacts)} impacto(s) legislativo(s) encontrado(s).",
+        data={"impactos": impacts, "total_ncms": len(exposed_ncms), "volume_90d": exposed_value},
+        rich_blocks=blocks,
+        followups=["Consultar legislação vigente relacionada aos impactos"],
+    )
+
+
 def _tool_consultar_legislacao_ativa(args: dict[str, Any], _ctx: ToolContext) -> ToolOutcome:
     requested_uf = str(args["uf"]).upper() if args.get("uf") else None
     profile_ufs: list[str] = []
@@ -2416,6 +2576,7 @@ TOOL_HANDLERS: dict[str, Callable[[dict[str, Any], ToolContext], ToolOutcome]] =
     "lookup_error_or_faq": _tool_lookup_error_or_faq,
     "get_legislation_and_technical_notes": _tool_get_legislation_and_technical_notes,
     "consultar_legislacao_ativa": _tool_consultar_legislacao_ativa,
+    "consultar_impactos_legislativos": _tool_consultar_impactos_legislativos,
     "suggest_fiscal_codes": _tool_suggest_fiscal_codes,
     "get_company_and_certificate_status": _tool_get_company_and_certificate_status,
     "search_web_fiscal": _tool_search_web_fiscal,

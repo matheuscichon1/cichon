@@ -484,7 +484,24 @@ def ingerir_legislacao_oficial(metadata: dict[str, Any], content: str | bytes | 
     with get_conn() as conn:
         init_legal_schema(conn)
         count = _ingest_content(conn, metadata, text, content_type)
-    return {"dispositivos_indexados": count, "url_oficial": metadata["url_oficial"]}
+        norm = conn.execute(
+            "SELECT id, status_vigencia FROM legislacao_normas "
+            "WHERE tipo=? AND numero=? AND ano=? AND uf IS ?",
+            (
+                str(metadata["tipo"]).upper(), str(metadata["numero"]),
+                int(metadata["ano"]), metadata.get("uf"),
+            ),
+        ).fetchone()
+    impacts_created = 0
+    if count and norm and norm["status_vigencia"] == "VIGENTE":
+        from app.legislative_impacts import avaliar_impacto_nova_norma
+
+        impacts_created = avaliar_impacto_nova_norma(int(norm["id"]))
+    return {
+        "dispositivos_indexados": count,
+        "impactos_avaliados": impacts_created,
+        "url_oficial": metadata["url_oficial"],
+    }
 
 
 def _cosine(left: list[float], right: list[float]) -> float:
