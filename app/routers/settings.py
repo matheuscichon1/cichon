@@ -24,7 +24,11 @@ def settings_overview(user_id: int = Depends(require_current_user)):
     _ensure_tables()
     with get_conn() as conn:
         companies = conn.execute(
-            "SELECT id, cnpj, razao_social, uf, regime_tributario, created_at FROM companies WHERE user_id = ? ORDER BY razao_social ASC",
+            """
+            SELECT id, cnpj, razao_social, uf, regime_tributario,
+                   atividade_principal, regras_especificas, created_at
+            FROM companies WHERE user_id = ? ORDER BY razao_social ASC
+            """,
             (user_id,),
         ).fetchall()
     return {

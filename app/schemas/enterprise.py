@@ -12,3 +12,5 @@ class CompanyCreate(BaseModel):
     razao_social: str
     uf: str = "SP"
     regime_tributario: str = "Simples Nacional"
+    atividade_principal: str = ""
+    regras_especificas: str = ""

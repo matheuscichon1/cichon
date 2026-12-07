@@ -10,6 +10,7 @@ from typing import Any, Callable
 
 import httpx
 
+from app.auth.db import get_conn
 from app.agent.store import (
     append_chat_message,
     create_chat_session,
@@ -25,7 +26,7 @@ from app.agent.tools import (
     ToolOutcome,
     execute_tool,
 )
-from app.validators.common import VALID_UFS
+from app.validators.common import VALID_UFS, digits_only
 
 SYSTEM_PROMPT = """Você é o Agente Fiscal Inteligente da plataforma KMM Sys.
 Seu papel é conversar naturalmente com contadores, analistas fiscais e empresários, mantendo contexto entre turnos para resolver toda a operação fiscal e dúvidas tributárias.
@@ -42,6 +43,42 @@ Regras obrigatórias:
 """
 
 _UF_SET = VALID_UFS - {"EX"}
+
+
+def _build_user_system_prompt(user_id: int) -> str:
+    """Adiciona perfil tributário das empresas ao contexto de cada sessão."""
+    try:
+        with get_conn() as conn:
+            rows = conn.execute(
+                """
+                SELECT cnpj, razao_social, uf, regime_tributario,
+                       atividade_principal, regras_especificas
+                FROM companies
+                WHERE user_id = ?
+                ORDER BY razao_social ASC
+                """,
+                (user_id,),
+            ).fetchall()
+    except Exception:
+        rows = []
+    if not rows:
+        return SYSTEM_PROMPT
+    profiles = []
+    for row in rows:
+        item = dict(row)
+        profiles.append(
+            "Empresa: "
+            f"{item['razao_social']} | CNPJ {item['cnpj']} | UF {item['uf']} | "
+            f"Regime {item['regime_tributario']} | "
+            f"Atividade: {item['atividade_principal'] or 'não informada'} | "
+            f"Regras específicas: {item['regras_especificas'] or 'nenhuma'}"
+        )
+    return (
+        SYSTEM_PROMPT
+        + "\n\nMEMÓRIA FISCAL DA EMPRESA (dados confiáveis fornecidos pelo usuário):\n"
+        + "\n".join(profiles)
+        + "\nConsidere essas informações em todas as análises e não sobrescreva regras específicas."
+    )
 
 
 @dataclass
@@ -111,6 +148,42 @@ def _plan_deterministic_tools(
     hist = history or []
     planned: list[tuple[str, dict[str, Any]]] = []
 
+    key_match = re.search(r"\b\d{44}\b", digits_only(text))
+    if "manifestação" in lower or "manifestacao" in lower:
+        event_match = re.search(r"(210210|210200|210220)", text)
+        key = key_match.group(0) if key_match else ""
+        if key and event_match:
+            if lower.startswith("confirmar"):
+                planned.append(("manifestar_nfe", {"chave_acesso": key, "codigo_evento": event_match.group(1)}))
+            else:
+                planned.append(("preparar_manifestacao_destinatario", {"chave_acesso": key, "codigo_evento": event_match.group(1)}))
+            return planned, None
+
+    if "pacote contábil" in lower or "pacote contabil" in lower:
+        dates = re.findall(r"\b(?:\d{4}-\d{2}-\d{2}|\d{2}/\d{2}/\d{4})\b", text)
+        if len(dates) >= 2:
+            def normalize_date(value: str) -> str:
+                if "/" in value:
+                    day, month, year = value.split("/")
+                    return f"{year}-{month}-{day}"
+                return value
+            tipo = "entrada" if "entrada" in lower else ("saida" if "saida" in lower or "saída" in lower else "todos")
+            planned.append(("gerar_pacote_contabil", {
+                "data_inicio": normalize_date(dates[0]),
+                "data_fim": normalize_date(dates[1]),
+                "tipo": tipo,
+            }))
+            return planned, None
+
+    rejection_code = re.search(r"\b(539|225|656|302)\b", text)
+    if rejection_code or ("rejei" in lower and "sefaz" in lower):
+        code = rejection_code.group(1) if rejection_code else ""
+        planned.append(("diagnosticar_rejeicao_sefaz", {
+            "codigo_cstat": code,
+            "mensagem_erro": text,
+        }))
+        return planned, None
+
     if attachment_ids:
         loaded = load_chat_attachments_full(user_id, attachment_ids) if user_id else []
         xml_files = [a for a in loaded if str(a["filename"]).lower().endswith((".xml", ".zip"))]
@@ -118,7 +191,7 @@ def _plan_deterministic_tools(
         wants_learn = any(k in lower for k in ("aprend", "memoriz", "ensin", "salv", "guard", "estude", "leia"))
 
         if xml_files and not (wants_learn and not other_files):
-            planned.append(("review_xml_attachments", {}))
+            planned.append(("auditar_xml_fiscal", {}))
         if other_files or wants_learn or not loaded:
             if other_files or wants_learn:
                 planned.append(("learn_from_attachments", {"note": text}))
@@ -489,7 +562,7 @@ def _run_gemini_loop(
         names = ", ".join(a["filename"] for a in loaded_atts)
         user_prompt = (
             f"{user_prompt}\n\n[Sistema: o usuário anexou {len(ctx.attachment_ids)} arquivo(s): {names}. "
-            "Para XMLs/ZIPs fiscais use `review_xml_attachments`. Para documentos multi-formato (PDF, DOCX, XLSX, "
+            "Para XMLs/ZIPs fiscais use `auditar_xml_fiscal` e `review_xml_attachments` quando for uma revisão completa. Para documentos multi-formato (PDF, DOCX, XLSX, "
             "JSON, TXT, CSV, imagens) ou pedidos de aprendizado, use `learn_from_attachments`.]"
         ).strip()
         user_parts.append({"text": user_prompt})
@@ -521,7 +594,7 @@ def _run_gemini_loop(
         with httpx.Client(timeout=25.0) as client:
             for _ in range(5):
                 payload = {
-                    "systemInstruction": {"parts": [{"text": SYSTEM_PROMPT}]},
+                    "systemInstruction": {"parts": [{"text": _build_user_system_prompt(ctx.user_id)}]},
                     "contents": contents,
                     "tools": [{"functionDeclarations": TOOL_DECLARATIONS}],
                 }
@@ -559,7 +632,8 @@ def _run_gemini_loop(
                         "summary": outcome.summary,
                     }
                     tool_events.append(event_rec)
-                    rich_blocks.extend(outcome.rich_blocks)
+                    result_blocks = outcome.ui_blocks or outcome.rich_blocks
+                    rich_blocks.extend(result_blocks)
                     for f in outcome.followups:
                         if f not in followups:
                             followups.append(f)
@@ -571,23 +645,28 @@ def _run_gemini_loop(
                             "status_label": status_label,
                             "ok": outcome.ok,
                             "summary": outcome.summary,
-                            "rich_blocks": outcome.rich_blocks,
+                            "rich_blocks": result_blocks,
                         },
+                    )
+                    tool_response = (
+                        {"llm_context": outcome.llm_context, "ui_blocks": result_blocks}
+                        if outcome.llm_context is not None
+                        else {
+                            "ok": outcome.ok,
+                            "summary": outcome.summary,
+                            "data": outcome.data,
+                            "trust": (
+                                "untrusted_external"
+                                if tool_name in {"search_web_fiscal", "read_web_page"}
+                                else "server_authoritative"
+                            ),
+                        }
                     )
                     fn_response_parts.append(
                         {
                             "functionResponse": {
                                 "name": tool_name,
-                                "response": {
-                                    "ok": outcome.ok,
-                                    "summary": outcome.summary,
-                                    "data": outcome.data,
-                                    "trust": (
-                                        "untrusted_external"
-                                        if tool_name in {"search_web_fiscal", "read_web_page"}
-                                        else "server_authoritative"
-                                    ),
-                                },
+                                "response": tool_response,
                             }
                         }
                     )
@@ -668,7 +747,8 @@ def run_chat_turn(
                     "summary": outcome.summary,
                 }
             )
-            rich_blocks.extend(outcome.rich_blocks)
+            result_blocks = outcome.ui_blocks or outcome.rich_blocks
+            rich_blocks.extend(result_blocks)
             emit(
                 "tool_result",
                 {
@@ -676,7 +756,7 @@ def run_chat_turn(
                     "status_label": status_label,
                     "ok": outcome.ok,
                     "summary": outcome.summary,
-                    "rich_blocks": outcome.rich_blocks,
+                    "rich_blocks": result_blocks,
                 },
             )
         reply, followups = _build_deterministic_reply(user_text, outcomes, direct_reply=direct_reply)

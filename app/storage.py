@@ -8,6 +8,7 @@ from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from typing import Any
 
 from app.auth.db import get_conn
+from app.data.rtc_classificacao_tributaria import RTC_CLASSIFICACOES_TRIBUTARIAS
 from app.models import BatchReviewReport, ParsedInvoice
 
 
@@ -85,6 +86,69 @@ def init_app_db() -> None:
             )
             """
         )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS rtc_classificacao_tributaria (
+                cst TEXT NOT NULL CHECK(length(cst) = 3 AND cst NOT GLOB '*[^0-9]*'),
+                c_class_trib TEXT NOT NULL CHECK(length(c_class_trib) = 6 AND c_class_trib NOT GLOB '*[^0-9]*'),
+                descricao TEXT NOT NULL,
+                tributado_integralmente INTEGER NOT NULL DEFAULT 0 CHECK(tributado_integralmente IN (0, 1)),
+                exige_reducao INTEGER NOT NULL DEFAULT 0 CHECK(exige_reducao IN (0, 1)),
+                exige_diferimento INTEGER NOT NULL DEFAULT 0 CHECK(exige_diferimento IN (0, 1)),
+                monofasico INTEGER NOT NULL DEFAULT 0 CHECK(monofasico IN (0, 1)),
+                permite_valor_zero INTEGER NOT NULL DEFAULT 0 CHECK(permite_valor_zero IN (0, 1)),
+                PRIMARY KEY (cst, c_class_trib)
+            )
+            """
+        )
+        conn.executemany(
+            """
+            INSERT OR IGNORE INTO rtc_classificacao_tributaria (
+                cst, c_class_trib, descricao, tributado_integralmente,
+                exige_reducao, exige_diferimento, monofasico, permite_valor_zero
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            [
+                (
+                    item["cst"],
+                    item["c_class_trib"],
+                    item["descricao"],
+                    int(item["tributado_integralmente"]),
+                    int(item["exige_reducao"]),
+                    int(item["exige_diferimento"]),
+                    int(item["monofasico"]),
+                    int(item["permite_valor_zero"]),
+                )
+                for item in RTC_CLASSIFICACOES_TRIBUTARIAS
+            ],
+        )
+
+
+def get_rtc_classification(cst: str, c_class_trib: str) -> dict[str, Any] | None:
+    """Busca par CST/cClassTrib seedado na referência local."""
+    init_app_db()
+    with get_conn() as conn:
+        row = conn.execute(
+            """
+            SELECT cst, c_class_trib, descricao, tributado_integralmente,
+                   exige_reducao, exige_diferimento, monofasico, permite_valor_zero
+            FROM rtc_classificacao_tributaria
+            WHERE cst = ? AND c_class_trib = ?
+            """,
+            (cst, c_class_trib),
+        ).fetchone()
+    if row is None:
+        return None
+    result = dict(row)
+    for field in (
+        "tributado_integralmente",
+        "exige_reducao",
+        "exige_diferimento",
+        "monofasico",
+        "permite_valor_zero",
+    ):
+        result[field] = bool(result[field])
+    return result
 
 
 def _extract_invoice_metadata(parsed_map: dict[str, ParsedInvoice], filename: str) -> dict[str, Any]:

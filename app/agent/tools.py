@@ -17,7 +17,10 @@ import re
 from typing import Any, Callable
 import zipfile
 
+from app.accounting import generate_accounting_package
 from app.agent.attachments import extract_attachment_info
+from app.agent.fiscal_audit import audit_invoice_xml, build_audit_response
+from app.agent.schemas import ToolResponse
 from app.agent.store import (
     get_a1_certificate_metadata,
     load_chat_attachments,
@@ -80,6 +83,8 @@ class ToolOutcome:
     data: dict[str, Any]
     rich_blocks: list[dict[str, Any]]
     followups: list[str]
+    llm_context: dict[str, Any] | None = None
+    ui_blocks: list[dict[str, Any]] | None = None
 
 
 @dataclass
@@ -100,6 +105,11 @@ PRIVATE_DATA_TOOLS = {
     "get_company_and_certificate_status",
     "learn_from_attachments",
     "search_learned_knowledge",
+    "gerar_pacote_contabil",
+    "preparar_manifestacao_destinatario",
+    "manifestar_nfe",
+    "auditar_xml_fiscal",
+    "diagnosticar_rejeicao_sefaz",
 }
 
 
@@ -123,6 +133,11 @@ TOOL_STATUS_LABELS: dict[str, str] = {
     "get_economic_rates": "Consultando taxas oficiais (Selic, CDI, IPCA) na BrasilAPI...",
     "learn_from_attachments": "Lendo e assimilando conteúdo dos anexos...",
     "search_learned_knowledge": "Consultando documentos e regras aprendidas...",
+    "gerar_pacote_contabil": "Gerando pacote contábil ZIP e planilha XLSX...",
+    "preparar_manifestacao_destinatario": "Preparando confirmação de manifestação...",
+    "manifestar_nfe": "Executando manifestação na SEFAZ...",
+    "auditar_xml_fiscal": "Auditando estrutura e conformidade fiscal do XML...",
+    "diagnosticar_rejeicao_sefaz": "Diagnosticando rejeição SEFAZ e regra aplicável...",
 }
 
 # Schemas JSON compatíveis com Gemini Function Calling (functionDeclarations)
@@ -406,6 +421,65 @@ TOOL_DECLARATIONS: list[dict[str, Any]] = [
             },
         },
     },
+    {
+        "name": "gerar_pacote_contabil",
+        "description": "Gera pacote contábil com XMLs autorizados, planilha XLSX conciliada por CFOP/CST e arquivo ZIP.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "data_inicio": {"type": "string", "description": "Data inicial no formato YYYY-MM-DD."},
+                "data_fim": {"type": "string", "description": "Data final no formato YYYY-MM-DD."},
+                "tipo": {"type": "string", "enum": ["todos", "entrada", "saida"], "description": "Tipo das notas."},
+            },
+            "required": ["data_inicio", "data_fim"],
+        },
+    },
+    {
+        "name": "preparar_manifestacao_destinatario",
+        "description": "Prepara uma confirmação explícita antes de enviar manifestação irreversível à SEFAZ.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "chave_acesso": {"type": "string", "description": "Chave de acesso da NF-e com 44 dígitos."},
+                "codigo_evento": {"type": "string", "enum": ["210210", "210200", "210220"], "description": "210210 Ciência, 210200 Confirmação ou 210220 Desconhecimento."},
+            },
+            "required": ["chave_acesso", "codigo_evento"],
+        },
+    },
+    {
+        "name": "manifestar_nfe",
+        "description": "Executa a manifestação na SEFAZ somente após confirmação explícita do usuário.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "chave_acesso": {"type": "string", "description": "Chave de acesso com 44 dígitos."},
+                "codigo_evento": {"type": "string", "enum": ["210210", "210200", "210220"]},
+            },
+            "required": ["chave_acesso", "codigo_evento"],
+        },
+    },
+    {
+        "name": "auditar_xml_fiscal",
+        "description": "Audita XML ou ZIP anexado, incluindo estrutura, totais, CFOP/CST, NCM e grupos da Reforma Tributária.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "sample_id": {"type": "string", "description": "Opcional: nfe_valida, nfe_erros ou nfse."},
+            },
+        },
+    },
+    {
+        "name": "diagnosticar_rejeicao_sefaz",
+        "description": "Explica rejeição SEFAZ pelo cStat e mensagem, aponta regra da Nota Técnica e a tag XML a ajustar.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "codigo_cstat": {"type": "string", "description": "Código cStat da rejeição, por exemplo 539, 225, 656 ou 302."},
+                "mensagem_erro": {"type": "string", "description": "Texto completo da rejeição SEFAZ."},
+            },
+            "required": ["codigo_cstat", "mensagem_erro"],
+        },
+    },
 ]
 
 
@@ -424,6 +498,107 @@ def _status_badge_label(status: str) -> str:
     if s == "cancelada":
         return "Cancelada"
     return "Rejeitada"
+
+
+def _tool_gerar_pacote_contabil(args: dict[str, Any], ctx: ToolContext) -> ToolOutcome:
+    data_inicio = str(args.get("data_inicio") or "").strip()
+    data_fim = str(args.get("data_fim") or "").strip()
+    tipo = str(args.get("tipo") or "todos").strip().lower()
+    try:
+        package = generate_accounting_package(ctx.user_id, data_inicio, data_fim, tipo)
+    except ValueError as exc:
+        return ToolOutcome(
+            ok=False,
+            summary=str(exc),
+            data={"error": "PERIODO_INVALIDO"},
+            rich_blocks=[{"type": "alert", "title": "Período inválido", "data": {"level": "error", "message": str(exc)}}],
+            followups=["Gerar pacote contábil do mês atual"],
+        )
+    return ToolOutcome(
+        ok=True,
+        summary=f"Pacote contábil gerado com {package['documents']} documento(s).",
+        data={"documents": package["documents"]},
+        rich_blocks=[{
+            "type": "file_download",
+            "title": str(package["title"]),
+            "data": {
+                "file_size": package["file_size"],
+                "download_url": package["download_url"],
+                "xlsx_url": package["xlsx_url"],
+            },
+        }],
+        followups=["Listar notas do período", "Gerar novo pacote contábil"],
+    )
+
+
+def _tool_preparar_manifestacao_destinatario(args: dict[str, Any], ctx: ToolContext) -> ToolOutcome:
+    key = digits_only(str(args.get("chave_acesso") or ""))
+    event = str(args.get("codigo_evento") or "").strip()
+    event_names = {"210210": "Ciência da Operação", "210200": "Confirmação da Operação", "210220": "Desconhecimento da Operação"}
+    if len(key) != 44 or event not in event_names:
+        return ToolOutcome(
+            ok=False,
+            summary="Informe uma chave de 44 dígitos e um evento válido.",
+            data={"error": "MANIFESTACAO_INVALIDA"},
+            rich_blocks=[],
+            followups=["Validar chave de acesso"],
+        )
+    confirm_query = f"confirmar manifestação {event} da chave {key}"
+    return ToolOutcome(
+        ok=True,
+        summary=f"Confirmação solicitada para {event_names[event]}.",
+        data={"chave_acesso": key, "codigo_evento": event, "irreversible": True},
+        rich_blocks=[{
+            "type": "action_confirm",
+            "title": f"{event_names[event]} — confirmação obrigatória",
+            "data": {
+                "title": f"{event_names[event]}",
+                "description": f"Chave: {key}. Esta ação envia um evento oficial à SEFAZ e não pode ser desfeita.",
+                "severity": "danger",
+                "confirm_label": "Confirmar envio",
+                "confirm_query": confirm_query,
+                "cancel_label": "Cancelar",
+            },
+        }],
+        followups=["Cancelar", "Validar chave de acesso"],
+    )
+
+
+def _tool_manifestar_nfe(args: dict[str, Any], ctx: ToolContext) -> ToolOutcome:
+    key = digits_only(str(args.get("chave_acesso") or ""))
+    event = str(args.get("codigo_evento") or "").strip()
+    if len(key) != 44 or event not in {"210210", "210200", "210220"}:
+        return ToolOutcome(
+            ok=False,
+            summary="Manifestação não enviada: chave ou evento inválido.",
+            data={"error": "MANIFESTACAO_INVALIDA"},
+            rich_blocks=[],
+            followups=[],
+        )
+    certificate = get_a1_certificate_metadata(ctx.user_id)
+    if not certificate.get("configured"):
+        return ToolOutcome(
+            ok=False,
+            summary="Manifestação bloqueada: configure o Certificado Digital A1 antes do envio à SEFAZ.",
+            data={"error": "CERTIFICADO_A1_NAO_CONFIGURADO", "chave_acesso": key, "codigo_evento": event},
+            rich_blocks=[{
+                "type": "alert",
+                "title": "Envio bloqueado",
+                "data": {"level": "warning", "message": "Nenhum Certificado Digital A1 está configurado para esta conta."},
+            }],
+            followups=["Abrir configurações", "Validar chave de acesso"],
+        )
+    return ToolOutcome(
+        ok=False,
+        summary="Manifestação confirmada pelo usuário, mas o conector SEFAZ homologado ainda não está ativo.",
+        data={"error": "SEFAZ_CONNECTOR_NOT_CONFIGURED", "chave_acesso": key, "codigo_evento": event},
+        rich_blocks=[{
+            "type": "alert",
+            "title": "Conector SEFAZ não configurado",
+            "data": {"level": "error", "message": "O usuário confirmou a ação, mas o envio oficial não foi executado nesta versão."},
+        }],
+        followups=["Validar chave de acesso", "Abrir configurações"],
+    )
 
 
 def _tool_list_invoices(args: dict[str, Any], ctx: ToolContext) -> ToolOutcome:
@@ -499,6 +674,16 @@ def _tool_list_invoices(args: dict[str, Any], ctx: ToolContext) -> ToolOutcome:
             "valor": _format_currency(item.get("valor_total")),
             "status": item.get("status") or "Aprovada",
             "erros": int(item.get("errors_count") or 0),
+            "row_actions": (
+                [{
+                    "label": "DANFE",
+                    "icon": "file-text",
+                    "action_type": "download_url",
+                    "payload": f"/api/accounting/danfe/{item.get('chave_acesso')}",
+                }]
+                if item.get("chave_acesso")
+                else []
+            ),
         }
         for item in items
     ]
@@ -581,6 +766,26 @@ def _tool_get_tax_summary(args: dict[str, Any], ctx: ToolContext) -> ToolOutcome
                     {"tributo": "COFINS", "valor": _format_currency(summary["cofins"])},
                     {"tributo": "ISS", "valor": _format_currency(summary["iss"])},
                 ],
+            },
+        },
+        {
+            "type": "chart",
+            "title": "Comparativo de Tributos",
+            "data": {
+                "chart_type": "bar",
+                "labels": ["ICMS", "ICMS-ST", "IPI", "PIS", "COFINS", "ISS"],
+                "datasets": [{
+                    "label": "Valor Apurado",
+                    "values": [
+                        float(summary["icms"]),
+                        float(summary["icms_st"]),
+                        float(summary["ipi"]),
+                        float(summary["pis"]),
+                        float(summary["cofins"]),
+                        float(summary["iss"]),
+                    ],
+                    "variant": "primary",
+                }],
             },
         },
     ]
@@ -887,6 +1092,132 @@ def _expand_loaded_files(raw_files: list[tuple[str, bytes]]) -> list[tuple[str, 
         else:
             expanded.append((fname, content))
     return expanded
+
+
+def _tool_auditar_xml_fiscal(args: dict[str, Any], ctx: ToolContext) -> ToolOutcome:
+    loaded_files: list[tuple[str, bytes]] = []
+    if ctx.attachment_ids:
+        loaded_files = _expand_loaded_files(load_chat_attachments(ctx.user_id, ctx.attachment_ids))
+    sample_id = str(args.get("sample_id") or "").strip().lower()
+    if not loaded_files and sample_id:
+        sample = SAMPLES.get("todos" if sample_id == "todos" else ({"nfe": "nfe_valida", "nfse": "nfse_erros"}.get(sample_id, sample_id)))
+        if sample_id == "todos":
+            loaded_files = [(name, xml.encode("utf-8")) for name, xml in SAMPLES.values()]
+        elif sample:
+            loaded_files = [(sample[0], sample[1].encode("utf-8"))]
+
+    if not loaded_files:
+        response = ToolResponse(
+            llm_context={"resumo": "Nenhum item auditado; anexe um XML fiscal para iniciar.", "apontamentos": []},
+            ui_blocks=[{
+                "type": "alert_banner",
+                "severity": "warning",
+                "title": "Anexe um XML fiscal",
+                "description": "Envie um arquivo .xml ou .zip com XMLs fiscais para auditar IBS/CBS/IS.",
+            }],
+        ).model_dump(mode="json")
+        return ToolOutcome(
+            ok=False,
+            summary="Nenhum arquivo XML ou ZIP foi anexado para auditoria.",
+            data=response["llm_context"],
+            rich_blocks=response["ui_blocks"],
+            followups=["Auditar nota fiscal de exemplo"],
+            llm_context=response["llm_context"],
+            ui_blocks=response["ui_blocks"],
+        )
+
+    audit_findings: list[dict[str, Any]] = []
+    item_count = 0
+    valid_xml_files: list[tuple[str, bytes]] = []
+    xml_files = [(filename, content) for filename, content in loaded_files if filename.lower().endswith(".xml")]
+    if not xml_files:
+        response = ToolResponse(
+            llm_context={"resumo": "Nenhum XML fiscal foi encontrado nos anexos.", "apontamentos": []},
+            ui_blocks=[{
+                "type": "alert_banner",
+                "severity": "warning",
+                "title": "Nenhum XML encontrado",
+                "description": "Anexe um arquivo .xml ou um .zip que contenha XMLs fiscais.",
+            }],
+        ).model_dump(mode="json")
+        return ToolOutcome(
+            ok=False,
+            summary="O anexo não contém arquivos XML para auditoria.",
+            data=response["llm_context"],
+            rich_blocks=response["ui_blocks"],
+            followups=["Anexar XML fiscal"],
+            llm_context=response["llm_context"],
+            ui_blocks=response["ui_blocks"],
+        )
+    for filename, content in xml_files:
+        response = audit_invoice_xml(content)
+        context = response["llm_context"]
+        audit_findings.extend(context["apontamentos"])
+        if not any(row["tag"] == "XML" for row in context["apontamentos"]):
+            valid_xml_files.append((filename, content))
+        try:
+            item_count += int(context["resumo"].split(" item(ns)")[0])
+        except (ValueError, IndexError):
+            pass
+
+    response = build_audit_response(audit_findings, item_count)
+
+    parsed_map: dict[str, ParsedInvoice] = {}
+    for fname, content in valid_xml_files:
+        try:
+            _root, invoice = parse_invoice_xml(content, filename=fname)
+            parsed_map[fname] = invoice
+        except Exception:
+            pass
+    if valid_xml_files:
+        batch = review_batch(valid_xml_files)
+        save_batch_report(ctx.user_id, batch, parsed_invoices=parsed_map)
+
+    context = response["llm_context"]
+    ui_blocks = response["ui_blocks"]
+
+    return ToolOutcome(
+        ok=not any(f["severidade"]["variant"] == "danger" for f in context["apontamentos"]),
+        summary=context["resumo"],
+        data=context,
+        rich_blocks=ui_blocks,
+        followups=["Diagnosticar uma rejeição SEFAZ", "Gerar revisão completa dos XMLs"],
+        llm_context=context,
+        ui_blocks=ui_blocks,
+    )
+
+
+def _tool_diagnosticar_rejeicao_sefaz(args: dict[str, Any], ctx: ToolContext) -> ToolOutcome:
+    code = re.sub(r"\D", "", str(args.get("codigo_cstat") or ""))
+    message = str(args.get("mensagem_erro") or "").strip()
+    diagnoses = {
+        "539": ("Chave de acesso divergente", "Ajustar a chave da NF-e ao conteúdo da autorização/Notação da Nota Técnica.", "infNFe/@Id / chNFe / protNFe"),
+        "225": ("Rejeição por duplicidade de NF-e", "Não retransmitir a mesma série/número com chave já autorizada; cancelar a operação válida ou emitir nova com novo número.", "NFe/infNFe/ide/cNF, nNF e série"),
+        "656": ("Consumo indevido do documento", "Verificar repetição da mesma operação ou inconsistência no protocolo autorizado.", "protNFe / infProt / chNFe"),
+        "302": ("Assinatura rejeitada", "Regerar a assinatura digital com o certificado correto, canalização URI e DigestValue válidos.", "Signature/SignedInfo/Reference / DigestValue"),
+    }
+    cause, correction, tag = diagnoses.get(code, ("Rejeição não mapeada localmente", "Consultar o cStat e a mensagem oficial da UF; confirmar a Nota Técnica vigente e os campos citados.", "Tag mencionada em 'mensagem_erro'"))
+    return ToolOutcome(
+        ok=False if code in diagnoses else True,
+        summary=f"Diagnóstico da rejeição {code or 'informada'}: {cause}.",
+        data={"codigo_cstat": code, "mensagem_erro": message, "cause": cause, "tag": tag},
+        rich_blocks=[
+            {"type": "table", "title": "Diagnóstico da Rejeição SEFAZ", "data": {
+                "columns": [
+                    {"key": "Campo", "label": "Campo"},
+                    {"key": "Diagnóstico", "label": "Diagnóstico"},
+                ],
+                "rows": [
+                    {"Campo": "cStat", "Diagnóstico": code or "-"},
+                    {"Campo": "Mensagem original", "Diagnóstico": message or "-"},
+                    {"Campo": "Causa raiz", "Diagnóstico": cause},
+                    {"Campo": "Tag XML para ajustar", "Diagnóstico": tag},
+                    {"Campo": "Correção", "Diagnóstico": correction},
+                ],
+            }},
+        ],
+        followups=["Exibir Nota Técnica correspondente", "Auditar XML anexado"],
+    )
 
 
 def _tool_review_xml_attachments(args: dict[str, Any], ctx: ToolContext) -> ToolOutcome:
@@ -2032,6 +2363,11 @@ TOOL_HANDLERS: dict[str, Callable[[dict[str, Any], ToolContext], ToolOutcome]] =
     "get_economic_rates": _tool_get_economic_rates,
     "learn_from_attachments": _tool_learn_from_attachments,
     "search_learned_knowledge": _tool_search_learned_knowledge,
+    "auditar_xml_fiscal": _tool_auditar_xml_fiscal,
+    "diagnosticar_rejeicao_sefaz": _tool_diagnosticar_rejeicao_sefaz,
+    "gerar_pacote_contabil": _tool_gerar_pacote_contabil,
+    "preparar_manifestacao_destinatario": _tool_preparar_manifestacao_destinatario,
+    "manifestar_nfe": _tool_manifestar_nfe,
 }
 
 

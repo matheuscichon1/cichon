@@ -4,15 +4,39 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class ToolResponse(BaseModel):
+    """Contrato estrito de retorno das tools visuais do agente."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    llm_context: dict[str, Any]
+    ui_blocks: list[dict[str, Any]]
 
 
 class RichBlock(BaseModel):
     """Bloco visual estruturado retornado por tools para renderização rica no chat."""
 
-    type: Literal["kpi_grid", "table", "badges", "issue_list", "alert"]
+    type: Literal[
+        "kpi_grid",
+        "table",
+        "badges",
+        "issue_list",
+        "alert",
+        "alert_banner",
+        "chart",
+        "action_confirm",
+        "file_download",
+    ]
     title: str | None = None
     data: dict[str, Any] = Field(default_factory=dict)
+    severity: str | None = None
+    description: str | None = None
+    action_query: str | None = None
+    columns: list[dict[str, Any]] | None = None
+    rows: list[dict[str, Any]] | None = None
 
 
 class ToolEvent(BaseModel):

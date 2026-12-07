@@ -44,6 +44,11 @@ def _ensure_tables() -> None:
             )
             """
         )
+        cols = {row["name"] for row in conn.execute("PRAGMA table_info(companies)").fetchall()}
+        if "atividade_principal" not in cols:
+            conn.execute("ALTER TABLE companies ADD COLUMN atividade_principal TEXT NOT NULL DEFAULT ''")
+        if "regras_especificas" not in cols:
+            conn.execute("ALTER TABLE companies ADD COLUMN regras_especificas TEXT NOT NULL DEFAULT ''")
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS webhooks (
@@ -103,10 +108,22 @@ def create_company(payload: CompanyCreate, user_id: int = Depends(require_curren
     with get_conn() as conn:
         conn.execute(
             """
-            INSERT OR REPLACE INTO companies (user_id, cnpj, razao_social, uf, regime_tributario, created_at)
-            VALUES (?, ?, ?, ?, ?, ?)
+            INSERT OR REPLACE INTO companies (
+                user_id, cnpj, razao_social, uf, regime_tributario,
+                atividade_principal, regras_especificas, created_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """,
-            (user_id, cnpj_digits, payload.razao_social.strip(), payload.uf.upper()[:2], payload.regime_tributario, time.time()),
+            (
+                user_id,
+                cnpj_digits,
+                payload.razao_social.strip(),
+                payload.uf.upper()[:2],
+                payload.regime_tributario,
+                payload.atividade_principal.strip(),
+                payload.regras_especificas.strip(),
+                time.time(),
+            ),
         )
     return {"status": "ok", "cnpj": cnpj_digits, "razao_social": payload.razao_social.strip()}
 
@@ -117,7 +134,11 @@ def list_companies(user_id: int = Depends(require_current_user)):
     _ensure_tables()
     with get_conn() as conn:
         rows = conn.execute(
-            "SELECT id, cnpj, razao_social, uf, regime_tributario, created_at FROM companies WHERE user_id = ? ORDER BY razao_social ASC",
+            """
+            SELECT id, cnpj, razao_social, uf, regime_tributario,
+                   atividade_principal, regras_especificas, created_at
+            FROM companies WHERE user_id = ? ORDER BY razao_social ASC
+            """,
             (user_id,),
         ).fetchall()
     return {"items": [dict(r) for r in rows]}

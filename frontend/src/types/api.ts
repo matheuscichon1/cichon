@@ -13,9 +13,23 @@ export interface ToolEvent {
 }
 
 export interface RichBlock {
-  type: 'kpi_grid' | 'table' | 'badges' | 'issue_list' | 'alert';
+  type:
+    | 'kpi_grid'
+    | 'table'
+    | 'badges'
+    | 'issue_list'
+    | 'alert'
+    | 'alert_banner'
+    | 'chart'
+    | 'action_confirm'
+    | 'file_download';
   title?: string | null;
   data: Record<string, unknown>;
+  severity?: string | null;
+  description?: string | null;
+  action_query?: string | null;
+  columns?: Array<{ key: string; label: string; format?: string; badge?: boolean }> | null;
+  rows?: Array<Record<string, unknown>> | null;
 }
 
 export interface ChatAttachment {
@@ -75,6 +89,8 @@ export interface CompanyItem {
   razao_social: string;
   uf: string;
   regime_tributario: string;
+  atividade_principal?: string;
+  regras_especificas?: string;
   created_at: number;
 }
 

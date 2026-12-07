@@ -47,6 +47,7 @@ export function App() {
   const [streamingBlocks, setStreamingBlocks] = useState<RichBlock[]>([]);
   const [streamingToolEvents, setStreamingToolEvents] = useState<ToolEvent[]>([]);
   const [chatError, setChatError] = useState<string | null>(null);
+  const [fiscalAlerts, setFiscalAlerts] = useState<RichBlock[]>([]);
 
   useEffect(() => {
     api.auth
@@ -68,6 +69,10 @@ export function App() {
   useEffect(() => {
     if (!user) return;
     void refreshSessions();
+    api.fiscal
+      .alerts()
+      .then((result) => setFiscalAlerts(result.items || []))
+      .catch(() => setFiscalAlerts([]));
     api.settings
       .overview()
       .then((ov) => setA1Configured(Boolean(ov.certificate_a1?.configured)))
@@ -325,6 +330,8 @@ export function App() {
           {messages.length === 0 && !streaming ? (
             <EmptyState
               userName={user.name}
+              alerts={fiscalAlerts}
+              onAlertAction={(prompt) => void sendPrompt(prompt)}
               onSelectSuggestion={(prompt) => void sendPrompt(prompt)}
               chatInputSlot={
                 <ChatInput

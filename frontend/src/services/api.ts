@@ -42,6 +42,10 @@ export interface StreamCallbacks {
 }
 
 export const api = {
+  fiscal: {
+    alerts: () =>
+      request<{ items: RichBlock[] }>('/api/fiscal/alerts'),
+  },
   auth: {
     me: () => request<User>('/api/auth/me'),
     login: (email: string, password: string) =>
@@ -177,6 +181,8 @@ export const api = {
       razao_social: string;
       uf: string;
       regime_tributario: string;
+      atividade_principal: string;
+      regras_especificas: string;
     }) =>
       request<{ status: string; cnpj: string; razao_social: string }>(
         '/api/enterprise/companies',

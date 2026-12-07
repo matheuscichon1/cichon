@@ -1,10 +1,14 @@
 import { Building2, Calculator, FileCheck2, FileSearch, Sparkles } from 'lucide-react';
 import type { ReactNode } from 'react';
+import type { RichBlock } from '../types/api';
+import { RichBlocks } from './RichBlocks';
 
 interface EmptyStateProps {
   userName: string;
   onSelectSuggestion: (prompt: string) => void;
   chatInputSlot?: ReactNode;
+  alerts?: RichBlock[];
+  onAlertAction?: (prompt: string) => void;
 }
 
 const SUGGESTIONS = [
@@ -34,6 +38,8 @@ export function EmptyState({
   userName,
   onSelectSuggestion,
   chatInputSlot,
+  alerts = [],
+  onAlertAction,
 }: EmptyStateProps) {
   const displayName = userName.trim() || 'usuário';
 
@@ -50,6 +56,12 @@ export function EmptyState({
           CSV, JSON, TXT e imagens) para analisar e ensinar novas regras ao agente.
         </p>
       </div>
+
+      {alerts.length > 0 && (
+        <div className="empty-alerts">
+          <RichBlocks blocks={alerts} onQuickReply={onAlertAction} />
+        </div>
+      )}
 
       {chatInputSlot && <div className="empty-input-slot">{chatInputSlot}</div>}
 

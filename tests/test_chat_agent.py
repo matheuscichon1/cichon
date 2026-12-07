@@ -8,7 +8,7 @@ from app.main import app
 from app.samples import NFE_WITH_ERRORS_XML, VALID_NFE_XML
 from app.validators.common import calculate_nfe_key_dv
 from app.agent.tools import TOOL_HANDLERS, ToolContext, ToolOutcome, execute_tool
-from app.agent.orchestrator import SYSTEM_PROMPT, _plan_deterministic_tools
+from app.agent.orchestrator import SYSTEM_PROMPT, _build_user_system_prompt, _plan_deterministic_tools
 
 
 def _make_auth_client() -> TestClient:
@@ -96,8 +96,11 @@ def test_chat_xml_upload_review_and_history_persistence() -> None:
     )
     assert chat_res.status_code == 200
     data = chat_res.json()
-    assert data["tool_events"][0]["tool"] == "review_xml_attachments"
-    assert any(b["type"] == "kpi_grid" for b in data["rich_blocks"])
+    assert data["tool_events"][0]["tool"] == "auditar_xml_fiscal"
+    assert any(b["type"] == "alert_banner" for b in data["rich_blocks"])
+    table = next(b for b in data["rich_blocks"] if b["type"] == "table")
+    assert {"columns", "rows"} <= table.keys()
+    assert {"item", "tag", "encontrado", "esperado", "severidade"} <= table["rows"][0].keys()
     assert any(b["type"] == "table" for b in data["rich_blocks"])
     assert len(data["followups"]) >= 1
 
@@ -124,6 +127,43 @@ def test_chat_xml_upload_review_and_history_persistence() -> None:
     detail = client.get(f"/api/chat/sessions/{session_id}")
     assert detail.status_code == 200
     assert len(detail.json()["messages"]) == 6  # 3 user + 3 assistant
+
+
+def test_fiscal_alerts_endpoint_returns_active_alert_contract() -> None:
+    client = _make_auth_client()
+    response = client.get("/api/fiscal/alerts")
+    assert response.status_code == 200
+    payload = response.json()
+    assert "items" in payload
+    assert isinstance(payload["items"], list)
+
+
+def test_company_tax_profile_is_persisted_and_injected_in_prompt() -> None:
+    client = _make_auth_client()
+    response = client.post(
+        "/api/enterprise/companies",
+        json={
+            "cnpj": "11222333000181",
+            "razao_social": "Empresa Perfil Teste",
+            "uf": "SP",
+            "regime_tributario": "Lucro Presumido",
+            "atividade_principal": "Comércio de peças",
+            "regras_especificas": "Aplicar benefício fiscal estadual no CFOP 6108",
+        },
+    )
+    assert response.status_code == 200
+
+    overview = client.get("/api/settings/overview")
+    assert overview.status_code == 200
+    company = overview.json()["companies"][0]
+    assert company["atividade_principal"] == "Comércio de peças"
+    assert "benefício fiscal" in company["regras_especificas"]
+
+    me = client.get("/api/auth/me")
+    user_id = me.json()["id"]
+    prompt = _build_user_system_prompt(user_id)
+    assert "Lucro Presumido" in prompt
+    assert "benefício fiscal estadual" in prompt
 
 
 def test_chat_access_key_and_cnpj_digit_validation(monkeypatch) -> None:

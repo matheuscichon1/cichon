@@ -30,6 +30,8 @@ export function SettingsModal({
   const [compName, setCompName] = useState('');
   const [compUf, setCompUf] = useState('SP');
   const [compRegime, setCompRegime] = useState('Simples Nacional');
+  const [compActivity, setCompActivity] = useState('');
+  const [compRules, setCompRules] = useState('');
 
   async function loadOverview() {
     setLoading(true);
@@ -105,9 +107,13 @@ export function SettingsModal({
         razao_social: compName,
         uf: compUf,
         regime_tributario: compRegime,
+        atividade_principal: compActivity,
+        regras_especificas: compRules,
       });
       setCompCnpj('');
       setCompName('');
+      setCompActivity('');
+      setCompRules('');
       setInfo('Empresa cadastrada com sucesso.');
       await loadOverview();
     } catch (err) {
@@ -277,6 +283,24 @@ export function SettingsModal({
                     <option value="Lucro Real">Lucro Real</option>
                     <option value="MEI">MEI</option>
                   </select>
+                </label>
+                <label className="field">
+                  <span>Atividade Principal</span>
+                  <input
+                    type="text"
+                    value={compActivity}
+                    onChange={(e) => setCompActivity(e.target.value)}
+                    placeholder="Ex.: Comércio varejista de peças"
+                  />
+                </label>
+                <label className="field settings-field-wide">
+                  <span>Regras Específicas da Operação</span>
+                  <textarea
+                    value={compRules}
+                    onChange={(e) => setCompRules(e.target.value)}
+                    placeholder="Ex.: Aplicar ST em NCM 4011; benefício fiscal estadual na operação interestadual"
+                    rows={3}
+                  />
                 </label>
               </div>
               <button type="submit" className="btn btn-secondary btn-sm" disabled={loading}>

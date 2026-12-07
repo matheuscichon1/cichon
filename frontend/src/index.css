@@ -945,6 +945,10 @@ body {
   border-bottom: 1px solid var(--border);
 }
 
+.font-mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
 .rich-table th {
   font-size: 0.75rem;
   text-transform: uppercase;
@@ -961,6 +965,162 @@ body {
 
 .table-link:hover {
   text-decoration: underline;
+}
+
+.rich-table-actions {
+  white-space: nowrap;
+}
+
+.table-action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 28px;
+  margin-right: 5px;
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.76rem;
+  font-weight: 700;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.table-action-btn:hover {
+  border-color: var(--primary);
+  color: var(--primary);
+}
+
+.action-confirm-card {
+  border-left: 4px solid var(--warning);
+}
+
+.action-confirm-card.severity-danger {
+  border-left-color: var(--danger);
+}
+
+.action-confirm-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--warning);
+}
+
+.action-confirm-card.severity-danger .action-confirm-head {
+  color: var(--danger);
+}
+
+.action-confirm-card p {
+  margin: 8px 0 12px;
+  color: var(--muted);
+  font-size: 0.86rem;
+}
+
+.action-confirm-actions,
+.rich-download-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.rich-download-card {
+  max-width: 420px;
+}
+
+.empty-alerts {
+  width: min(760px, 100%);
+  margin: 0 auto 12px;
+}
+
+.rich-alert-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 11px 12px;
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--info);
+  border-radius: 9px;
+  background: var(--surface);
+}
+
+.rich-alert-banner.severity-critical {
+  border-left-color: var(--danger);
+  color: var(--danger);
+}
+
+.rich-alert-banner.severity-warning {
+  border-left-color: var(--warning);
+  color: var(--warning);
+}
+
+.rich-alert-banner.severity-info {
+  border-left-color: var(--info);
+  color: var(--info);
+}
+
+.rich-alert-banner-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.rich-alert-banner-body strong {
+  color: var(--text);
+}
+
+.rich-alert-banner-body p {
+  margin: 3px 0 0;
+  color: var(--muted);
+  font-size: 0.82rem;
+}
+
+.inline-chart-card {
+  max-width: 720px;
+}
+
+.inline-chart {
+  display: block;
+  width: 100%;
+  max-height: 260px;
+  overflow: visible;
+}
+
+.chart-axis-label {
+  fill: var(--muted);
+  font-size: 9px;
+}
+
+.chart-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 8px;
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+
+.chart-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.chart-legend i {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+}
+
+.settings-field-wide {
+  grid-column: 1 / -1;
+}
+
+.settings-form textarea,
+.settings-form input,
+.settings-form select {
+  max-width: 100%;
 }
 
 .rich-badges-row {

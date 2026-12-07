@@ -2,30 +2,34 @@
 
 import asyncio
 from contextlib import asynccontextmanager
-from datetime import datetime, timedelta
 from pathlib import Path
-from zoneinfo import ZoneInfo
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, ValidationError
 
+from app.db import is_supabase_configured
 from app.auth import db as auth_db
 from app.auth.routes import router as auth_router
 from app.agent.store import init_chat_db
 from app.dependencies import get_optional_user_id
+from app.error_catalog import ErrorCatalogEntry, lookup_error_code
+from app.gazettes import GazetteSource, search_gazettes
 from app.routers.ai import router as ai_router
+from app.routers.accounting import router as accounting_router
 from app.routers.cavok_dictionary import router as cavok_dictionary_router
 from app.routers.chat import router as chat_router
 from app.routers.dashboard import router as dashboard_router
 from app.routers.enterprise import router as enterprise_router
 from app.routers.fiscal_tables import router as fiscal_tables_router
+from app.routers.fiscal_alerts import router as fiscal_alerts_router
 from app.routers.review import router as review_router
 from app.routers.settings import router as settings_router
 from app.scrapers.faq_scraper import run_faq_scraper
 from app.scrapers.sefaz_scraper import run_sefaz_scraper
 from app.storage import init_app_db
+from app.tax_legislation import UfTaxRule, get_uf_tax_rule, list_uf_tax_rules
+from app.tax_reform import TAX_REFORM_NOTES, TaxReformNote
 
 BASE_DIR = Path(__file__).resolve().parent
 PROJECT_ROOT = BASE_DIR.parent
@@ -33,9 +37,6 @@ FRONTEND_DIST = PROJECT_ROOT / "frontend" / "dist"
 FRONTEND_ASSETS = FRONTEND_DIST / "assets"
 WEB_DIR = BASE_DIR / "web"
 STATIC_DIR = WEB_DIR / "static"
-
-BRT_TZ = ZoneInfo("America/Sao_Paulo")
-
 
 async def _daily_legislation_scheduler() -> None:
     """Executa a cada 2 horas (7200s) a varredura automática de legislações, NTs e FAQs fiscais."""
@@ -96,6 +97,8 @@ app.include_router(dashboard_router)
 app.include_router(enterprise_router)
 app.include_router(ai_router)
 app.include_router(fiscal_tables_router)
+app.include_router(accounting_router)
+app.include_router(fiscal_alerts_router)
 app.include_router(cavok_dictionary_router)
 
 
@@ -154,4 +157,56 @@ def healthcheck_details() -> dict[str, object]:
         "ncm_count": len(NCM_LOCAL_TABLE),
         "uf_portals_count": len(UF_TAXPAYER_PORTALS),
         "scraper_interval_seconds": 7200,
+    }
+
+
+@app.get("/api/errors/{code}", response_model=ErrorCatalogEntry)
+def get_error_explanation(code: str) -> ErrorCatalogEntry:
+    """Retorna explicação amigável e orientação de correção para um código de erro."""
+    entry = lookup_error_code(code)
+    if entry is None:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Código '{code}' não encontrado no catálogo. Tente códigos como 204, 564, 610 ou CHAVE_INVALIDA.",
+        )
+    return entry
+
+
+@app.get("/api/legislation", response_model=list[UfTaxRule])
+def list_legislation() -> list[UfTaxRule]:
+    """Lista o resumo da legislação tributária vigente por UF."""
+    return list_uf_tax_rules()
+
+
+@app.get("/api/legislation/{uf}", response_model=UfTaxRule)
+def get_legislation_by_uf(uf: str) -> UfTaxRule:
+    """Retorna a legislação tributária vigente da UF."""
+    rule = get_uf_tax_rule(uf)
+    if rule is None:
+        raise HTTPException(
+            status_code=404,
+            detail=f"UF '{uf}' não encontrada. Informe uma sigla válida (ex: SP, RJ, MG, PR, SC).",
+        )
+    return rule
+
+
+@app.get("/api/gazettes", response_model=list[GazetteSource])
+def get_gazettes(uf: str = "", q: str = "") -> list[GazetteSource]:
+    """Busca fontes de Diários Oficiais dos Estados e Municípios."""
+    return search_gazettes(uf=uf, query=q)
+
+
+@app.get("/api/tax-reform", response_model=list[TaxReformNote])
+def get_tax_reform_notes() -> list[TaxReformNote]:
+    """Retorna a base de Notas Técnicas da Reforma Tributária (IBS, CBS e IS)."""
+    return TAX_REFORM_NOTES
+
+
+@app.get("/api/db/status")
+def get_db_status() -> dict[str, bool | str]:
+    """Informa se a integração com o Supabase está configurada."""
+    configured = is_supabase_configured()
+    return {
+        "supabase_configured": configured,
+        "mode": "supabase" if configured else "sqlite_local",
     }

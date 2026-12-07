@@ -363,6 +363,33 @@ def load_chat_attachments_full(user_id: int, attachment_ids: list[str]) -> list[
     ]
 
 
+def load_all_chat_attachments_full(user_id: int) -> list[dict[str, Any]]:
+    """Carrega todos os anexos XML/ZIP do usuário para exportação e geração de DANFE."""
+    init_chat_db()
+    with get_conn() as conn:
+        rows = conn.execute(
+            """
+            SELECT id, filename, content_type, size_bytes, content_blob, created_at
+            FROM chat_attachments
+            WHERE (user_id = ? AND LOWER(filename) LIKE '%.xml')
+               OR (user_id = ? AND LOWER(filename) LIKE '%.zip')
+            ORDER BY created_at DESC
+            """,
+            (user_id, user_id),
+        ).fetchall()
+    return [
+        {
+            "id": r["id"],
+            "filename": r["filename"],
+            "content_type": r["content_type"],
+            "size_bytes": r["size_bytes"],
+            "content_bytes": bytes(r["content_blob"]),
+            "created_at": r["created_at"],
+        }
+        for r in rows
+    ]
+
+
 def save_learned_document(
     user_id: int,
     filename: str,

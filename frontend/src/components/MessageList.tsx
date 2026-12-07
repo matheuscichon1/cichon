@@ -93,7 +93,7 @@ export function MessageList({
               ) : (
                 <div className="assistant-content">
                   <MarkdownText content={msg.content} />
-                  <RichBlocks blocks={msg.rich_blocks} />
+                  <RichBlocks blocks={msg.rich_blocks} onQuickReply={onQuickReply} />
                 </div>
               )}
 
@@ -149,7 +149,9 @@ export function MessageList({
                 <MarkdownText content={streamingText} />
               </div>
             )}
-            {streamingBlocks.length > 0 && <RichBlocks blocks={streamingBlocks} />}
+            {streamingBlocks.length > 0 && (
+              <RichBlocks blocks={streamingBlocks} onQuickReply={onQuickReply} />
+            )}
           </div>
         </div>
       )}
