@@ -51,7 +51,7 @@ from app.data.fiscal_tables import (
     search_reforma,
     search_uf_portals,
 )
-from app.error_catalog import lookup_error_code
+from app.error_catalog import ErrorCatalogEntry, lookup_error_candidates, lookup_error_code
 from app.governance import profile_allows_tool, required_profile_for_tool
 from app.gazettes import search_gazettes
 from app.models import ParsedInvoice
@@ -324,16 +324,17 @@ TOOL_DECLARATIONS: list[dict[str, Any]] = [
     {
         "name": "lookup_error_or_faq",
         "description": (
-            "Explica códigos de rejeição de NF-e/NFC-e (numéricos) e NFS-e/DPS (E####), "
-            "ou dúvidas fiscais/FAQs. Informe o modelo para evitar ambiguidades."
+            "Explica códigos de rejeição de NF-e (modelo 55), NFC-e (modelo 65), CT-e OS (modelo 67) "
+            "e NFS-e Nacional/DPS (E####) com base no catálogo oficial de erros e regras de negócio "
+            "(campos XML, ponto de verificação, vigência e correção). Informe o modelo quando conhecido."
         ),
         "parameters": {
             "type": "object",
             "properties": {
-                "query": {"type": "string", "description": "Código de erro ou pergunta fiscal."},
+                "query": {"type": "string", "description": "Código de erro (ex.: 539, 1037, 280, E1200) ou dúvida fiscal."},
                 "document_model": {
                     "type": "string",
-                    "enum": ["NF-e", "NFC-e", "NFS-e/DPS"],
+                    "enum": ["NF-e", "NFC-e", "NFS-e/DPS", "CT-e OS"],
                     "description": "Modelo documental do código, quando conhecido.",
                 },
             },
@@ -420,16 +421,17 @@ TOOL_DECLARATIONS: list[dict[str, Any]] = [
     {
         "name": "search_web_fiscal",
         "description": (
-            "Pesquisa na web em tempo real usando múltiplos provedores (Google News RSS, Bing RSS, Wikipedia PT, "
-            "Tavily/Serper se configurados e DuckDuckGo), priorizando portais oficiais .gov.br, SEFAZ e Receita Federal."
+            "Pesquisa na web em tempo real exclusivamente em sites voltados à consulta tributária e legislação fiscal "
+            "brasileira (portais .gov.br, SEFAZ, CONFAZ, Receita Federal, Planalto, SPED e portais contábeis/tributários "
+            "especializados), excluindo Wikipédia e sites de notícias."
         ),
         "parameters": {
             "type": "object",
             "properties": {
-                "query": {"type": "string", "description": "Termo ou pergunta para pesquisa na web."},
+                "query": {"type": "string", "description": "Termo ou pergunta tributária/fiscal para pesquisa."},
                 "fiscal_context": {
                     "type": "boolean",
-                    "description": "Se true (padrão), adiciona contexto de legislação fiscal brasileira na busca.",
+                    "description": "Se true (padrão), direciona a consulta para portais tributários e legislação fiscal brasileira.",
                 },
             },
             "required": ["query"],
@@ -529,12 +531,20 @@ TOOL_DECLARATIONS: list[dict[str, Any]] = [
     },
     {
         "name": "diagnosticar_rejeicao_sefaz",
-        "description": "Explica rejeição SEFAZ pelo cStat e mensagem, aponta regra da Nota Técnica e a tag XML a ajustar.",
+        "description": (
+            "Diagnostica código cStat ou erro fiscal no catálogo oficial (NF-e 55, NFC-e 65, CT-e OS 67 e NFS-e/DPS), "
+            "apontando regra de negócio, tags/campos XML a conferir, local no sistema, vigência e correção."
+        ),
         "parameters": {
             "type": "object",
             "properties": {
-                "codigo_cstat": {"type": "string", "description": "Código cStat da rejeição, por exemplo 539, 225, 656 ou 302."},
-                "mensagem_erro": {"type": "string", "description": "Texto completo da rejeição SEFAZ."},
+                "codigo_cstat": {"type": "string", "description": "Código cStat ou E#### da rejeição (ex.: 539, 1037, 280, E1200)."},
+                "mensagem_erro": {"type": "string", "description": "Texto ou contexto da rejeição SEFAZ/NFS-e."},
+                "document_model": {
+                    "type": "string",
+                    "enum": ["NF-e", "NFC-e", "NFS-e/DPS", "CT-e OS"],
+                    "description": "Modelo documental, quando conhecido.",
+                },
             },
             "required": ["codigo_cstat", "mensagem_erro"],
         },
@@ -1284,34 +1294,206 @@ def _tool_auditar_xml_fiscal(args: dict[str, Any], ctx: ToolContext) -> ToolOutc
     )
 
 
+def _infer_document_model(text: str, explicit: str | None = None) -> str | None:
+    cleaned = str(explicit or "").strip()
+    if cleaned:
+        return cleaned
+    if re.search(r"\b(?:NFS-?E|DPS|E\d{4})\b", text, re.IGNORECASE):
+        return "NFS-e/DPS"
+    if re.search(r"\b(?:CT-?E\s*OS|MODELO\s*67|MDF?-?E)\b", text, re.IGNORECASE):
+        if re.search(r"\b(?:CT-?E\s*OS|MODELO\s*67)\b", text, re.IGNORECASE):
+            return "CT-e OS"
+    if re.search(r"\b(?:NFC-?E|MODELO\s*65)\b", text, re.IGNORECASE):
+        return "NFC-e"
+    if re.search(r"\b(?:NF-?E|MODELO\s*55)\b", text, re.IGNORECASE):
+        return "NF-e"
+    return None
+
+
+def _summarize_catalog_entry(entry: ErrorCatalogEntry) -> dict[str, Any]:
+    rules = list(entry.rules or [])
+    rule_ids: list[str] = []
+    fields: list[str] = []
+    locations: list[str] = []
+    validities: list[str] = []
+    official_sources: list[str] = []
+    categories: list[str] = []
+    corrections: list[str] = []
+    applications: list[str] = []
+    business_rules: list[str] = []
+
+    def _add_unique(target: list[str], value: Any) -> None:
+        text = str(value or "").strip()
+        if text and text not in target:
+            target.append(text)
+
+    for rule in rules:
+        _add_unique(rule_ids, rule.get("rule_id"))
+        _add_unique(categories, rule.get("category"))
+        _add_unique(business_rules, rule.get("business_rule"))
+        _add_unique(fields, rule.get("fields_to_check"))
+        _add_unique(locations, rule.get("system_location"))
+        _add_unique(corrections, rule.get("correction"))
+        _add_unique(applications, rule.get("application"))
+        _add_unique(validities, rule.get("validity"))
+        _add_unique(official_sources, rule.get("official_source"))
+
+    return {
+        "codigo": entry.code,
+        "modelo_documental": entry.document_model or "NF-e",
+        "titulo": entry.title,
+        "severidade": entry.severity,
+        "categoria": "; ".join(categories) or None,
+        "regra_ids": rule_ids[:8],
+        "regras_negocio": business_rules[:4],
+        "campos_xml_conferir": "; ".join(fields) or None,
+        "onde_conferir_sistema": "; ".join(locations) or None,
+        "aplicacao": "; ".join(applications) or None,
+        "vigencia": "; ".join(validities) or None,
+        "como_corrigir": "; ".join(corrections) or entry.how_to_fix,
+        "fonte_oficial": "; ".join(official_sources) or entry.source,
+        "fontes_catalogo": entry.source,
+        "total_regras": len(rules),
+    }
+
+
+def _resolve_error_entries(
+    lookup_key: str,
+    context_text: str,
+    explicit_model: str | None = None,
+) -> tuple[ErrorCatalogEntry | None, list[ErrorCatalogEntry], str | None]:
+    document_model = _infer_document_model(context_text, explicit_model)
+    catalog_entry = lookup_error_code(lookup_key, document_model)
+    if catalog_entry is not None:
+        return catalog_entry, [catalog_entry], document_model
+    candidates = lookup_error_candidates(lookup_key, document_model)
+    if len(candidates) == 1:
+        return candidates[0], candidates, document_model
+    return None, candidates, document_model
+
+
 def _tool_diagnosticar_rejeicao_sefaz(args: dict[str, Any], ctx: ToolContext) -> ToolOutcome:
-    code = re.sub(r"\D", "", str(args.get("codigo_cstat") or ""))
+    raw_code = str(args.get("codigo_cstat") or "").strip()
     message = str(args.get("mensagem_erro") or "").strip()
-    diagnoses = {
+    explicit_model = str(args.get("document_model") or "").strip() or None
+    code_match = re.search(r"\b(E\d{4}|\d{3,4})\b", f"{raw_code} {message}", re.IGNORECASE)
+    code = (code_match.group(1).upper() if code_match else re.sub(r"\D", "", raw_code))
+
+    fallback_diagnoses = {
         "539": ("Chave de acesso divergente", "Ajustar a chave da NF-e ao conteúdo da autorização/Notação da Nota Técnica.", "infNFe/@Id / chNFe / protNFe"),
         "225": ("Rejeição por duplicidade de NF-e", "Não retransmitir a mesma série/número com chave já autorizada; cancelar a operação válida ou emitir nova com novo número.", "NFe/infNFe/ide/cNF, nNF e série"),
         "656": ("Consumo indevido do documento", "Verificar repetição da mesma operação ou inconsistência no protocolo autorizado.", "protNFe / infProt / chNFe"),
         "302": ("Assinatura rejeitada", "Regerar a assinatura digital com o certificado correto, canalização URI e DigestValue válidos.", "Signature/SignedInfo/Reference / DigestValue"),
     }
-    cause, correction, tag = diagnoses.get(code, ("Rejeição não mapeada localmente", "Consultar o cStat e a mensagem oficial da UF; confirmar a Nota Técnica vigente e os campos citados.", "Tag mencionada em 'mensagem_erro'"))
+
+    catalog_entry, candidates, inferred_model = _resolve_error_entries(
+        code or message,
+        f"{raw_code} {message}",
+        explicit_model,
+    )
+
+    if catalog_entry is not None:
+        info = _summarize_catalog_entry(catalog_entry)
+        rows = [
+            {"Campo": "Código / cStat", "Diagnóstico": f"{info['codigo']} ({info['modelo_documental']})"},
+            {"Campo": "Motivo / Título", "Diagnóstico": info["titulo"]},
+            {"Campo": "Mensagem original", "Diagnóstico": message or "-"},
+            {"Campo": "Regra(s) de negócio", "Diagnóstico": " | ".join(info["regras_negocio"]) or catalog_entry.description},
+            {"Campo": "Campos / Tags XML", "Diagnóstico": info["campos_xml_conferir"] or "-"},
+            {"Campo": "Onde conferir no sistema", "Diagnóstico": info["onde_conferir_sistema"] or "-"},
+            {"Campo": "Como corrigir", "Diagnóstico": info["como_corrigir"]},
+            {"Campo": "Vigência / Aplicação", "Diagnóstico": info["vigencia"] or info["aplicacao"] or "-"},
+            {"Campo": "Fonte oficial", "Diagnóstico": info["fonte_oficial"] or "-"},
+        ]
+        summary = f"Diagnóstico do código {info['codigo']} ({info['modelo_documental']}): {info['titulo']}."
+        llm_ctx = {
+            "trust": "server_authoritative",
+            "diagnostico": info,
+            "ambiguidade_modelos": False,
+        }
+        return ToolOutcome(
+            ok=True,
+            summary=summary,
+            data={"codigo_cstat": info["codigo"], "mensagem_erro": message, "catalog_entry": catalog_entry.model_dump(), **info},
+            rich_blocks=[
+                {
+                    "type": "table",
+                    "title": f"Diagnóstico Oficial — Código {info['codigo']} ({info['modelo_documental']})",
+                    "data": {
+                        "columns": [{"key": "Campo", "label": "Campo"}, {"key": "Diagnóstico", "label": "Diagnóstico"}],
+                        "rows": rows,
+                    },
+                }
+            ],
+            followups=["Auditar XML anexado", "Consultar Nota Técnica vigente", "Consultar outro código ou modelo"],
+            llm_context=llm_ctx,
+        )
+
+    if len(candidates) > 1:
+        summaries = [_summarize_catalog_entry(item) for item in candidates]
+        rows = [
+            {
+                "modelo": s["modelo_documental"],
+                "titulo": s["titulo"],
+                "campos": s["campos_xml_conferir"] or "-",
+                "correcao": s["como_corrigir"],
+            }
+            for s in summaries
+        ]
+        models_label = ", ".join(s["modelo_documental"] for s in summaries)
+        return ToolOutcome(
+            ok=True,
+            summary=f"O código {code} existe em múltiplos modelos ({models_label}). Confira abaixo por modelo documental:",
+            data={"codigo_cstat": code, "mensagem_erro": message, "candidate_entries": [c.model_dump() for c in candidates]},
+            rich_blocks=[
+                {
+                    "type": "table",
+                    "title": f"Diagnóstico Multi-Modelo — Código {code}",
+                    "data": {
+                        "columns": [
+                            {"key": "modelo", "label": "Modelo"},
+                            {"key": "titulo", "label": "Ocorrência"},
+                            {"key": "campos", "label": "Campos / Tags XML"},
+                            {"key": "correcao", "label": "Como corrigir"},
+                        ],
+                        "rows": rows,
+                    },
+                }
+            ],
+            followups=[f"Detalhar {code} no {s['modelo_documental']}" for s in summaries[:3]],
+            llm_context={"trust": "server_authoritative", "codigo": code, "ambiguidade_modelos": True, "candidatos": summaries},
+        )
+
+    cause, correction, tag = fallback_diagnoses.get(
+        code,
+        (
+            "Rejeição não localizada no catálogo local",
+            "Confirmar o modelo documental (NF-e 55, NFC-e 65, CT-e OS 67 ou NFS-e/DPS), a Nota Técnica vigente e os campos citados no retorno.",
+            "Tag mencionada em 'mensagem_erro'",
+        ),
+    )
     return ToolOutcome(
-        ok=False if code in diagnoses else True,
+        ok=code in fallback_diagnoses,
         summary=f"Diagnóstico da rejeição {code or 'informada'}: {cause}.",
-        data={"codigo_cstat": code, "mensagem_erro": message, "cause": cause, "tag": tag},
+        data={"codigo_cstat": code, "mensagem_erro": message, "cause": cause, "tag": tag, "inferred_model": inferred_model},
         rich_blocks=[
-            {"type": "table", "title": "Diagnóstico da Rejeição SEFAZ", "data": {
-                "columns": [
-                    {"key": "Campo", "label": "Campo"},
-                    {"key": "Diagnóstico", "label": "Diagnóstico"},
-                ],
-                "rows": [
-                    {"Campo": "cStat", "Diagnóstico": code or "-"},
-                    {"Campo": "Mensagem original", "Diagnóstico": message or "-"},
-                    {"Campo": "Causa raiz", "Diagnóstico": cause},
-                    {"Campo": "Tag XML para ajustar", "Diagnóstico": tag},
-                    {"Campo": "Correção", "Diagnóstico": correction},
-                ],
-            }},
+            {
+                "type": "table",
+                "title": "Diagnóstico da Rejeição SEFAZ",
+                "data": {
+                    "columns": [
+                        {"key": "Campo", "label": "Campo"},
+                        {"key": "Diagnóstico", "label": "Diagnóstico"},
+                    ],
+                    "rows": [
+                        {"Campo": "cStat", "Diagnóstico": code or "-"},
+                        {"Campo": "Mensagem original", "Diagnóstico": message or "-"},
+                        {"Campo": "Causa raiz", "Diagnóstico": cause},
+                        {"Campo": "Tag XML para ajustar", "Diagnóstico": tag},
+                        {"Campo": "Correção", "Diagnóstico": correction},
+                    ],
+                },
+            }
         ],
         followups=["Exibir Nota Técnica correspondente", "Auditar XML anexado"],
     )
@@ -1966,15 +2148,10 @@ def _tool_simulate_tax_reform(args: dict[str, Any], ctx: ToolContext) -> ToolOut
 def _tool_lookup_error_or_faq(args: dict[str, Any], _ctx: ToolContext) -> ToolOutcome:
     query = str(args.get("query") or "").strip()
     code_match = re.search(r"\b(E\d{4}|\d{3,4})\b", query, re.IGNORECASE)
-    document_model = str(args.get("document_model") or "").strip() or None
-    if document_model is None:
-        if re.search(r"\b(?:NFS-?E|DPS)\b", query, re.IGNORECASE):
-            document_model = "NFS-e/DPS"
-        elif re.search(r"\bNFC-?E\b", query, re.IGNORECASE):
-            document_model = "NFC-e"
-        elif re.search(r"\bNF-?E\b", query, re.IGNORECASE):
-            document_model = "NF-e"
-    catalog_entry = lookup_error_code(code_match.group(1) if code_match else query, document_model)
+    lookup_key = code_match.group(1) if code_match else query
+    explicit_model = str(args.get("document_model") or "").strip() or None
+    catalog_entry, candidates, inferred_model = _resolve_error_entries(lookup_key, query, explicit_model)
+
     faq_res = answer_fiscal_question(query)
     faqs = list_faqs(query=query)[:5]
 
@@ -1988,20 +2165,70 @@ def _tool_lookup_error_or_faq(args: dict[str, Any], _ctx: ToolContext) -> ToolOu
         for f in faqs
     ]
 
-    rich_blocks = []
+    rich_blocks: list[dict[str, Any]] = []
+    structured_candidates = [_summarize_catalog_entry(item) for item in candidates]
+
     if catalog_entry:
+        info = structured_candidates[0]
         model_label = f" — {catalog_entry.document_model}" if catalog_entry.document_model else ""
+        badge_items = [{"label": f"Severidade: {catalog_entry.severity.upper()}", "tone": "danger"}]
+        if info["modelo_documental"]:
+            badge_items.append({"label": f"Modelo: {info['modelo_documental']}", "tone": "info"})
+        if info["total_regras"]:
+            badge_items.append({"label": f"Regras mapeadas: {info['total_regras']}", "tone": "neutral"})
         rich_blocks.append(
             {
                 "type": "badges",
                 "title": f"Código {catalog_entry.code}{model_label} — {catalog_entry.title}",
+                "data": {"items": badge_items},
+            }
+        )
+        detail_rows = [
+            {"campo": "Regra / Causa", "detalhe": " | ".join(info["regras_negocio"]) or catalog_entry.description},
+            {"campo": "Campos / Tags XML", "detalhe": info["campos_xml_conferir"] or "-"},
+            {"campo": "Onde conferir no sistema", "detalhe": info["onde_conferir_sistema"] or "-"},
+            {"campo": "Como corrigir", "detalhe": info["como_corrigir"]},
+            {"campo": "Vigência / Aplicação", "detalhe": info["vigencia"] or info["aplicacao"] or "-"},
+            {"campo": "Fonte oficial", "detalhe": info["fonte_oficial"] or "-"},
+        ]
+        rich_blocks.append(
+            {
+                "type": "table",
+                "title": f"Detalhamento Técnico — {catalog_entry.code} ({info['modelo_documental']})",
                 "data": {
-                    "items": [
-                        {"label": f"Severidade: {catalog_entry.severity.upper()}", "tone": "danger"},
-                    ]
+                    "columns": [
+                        {"key": "campo", "label": "Item"},
+                        {"key": "detalhe", "label": "Detalhamento"},
+                    ],
+                    "rows": detail_rows,
                 },
             }
         )
+    elif len(structured_candidates) > 1:
+        rich_blocks.append(
+            {
+                "type": "table",
+                "title": f"Código {lookup_key} encontrado em múltiplos modelos documentais",
+                "data": {
+                    "columns": [
+                        {"key": "modelo", "label": "Modelo"},
+                        {"key": "titulo", "label": "Ocorrência"},
+                        {"key": "campos", "label": "Campos / Tags XML"},
+                        {"key": "correcao", "label": "Como corrigir"},
+                    ],
+                    "rows": [
+                        {
+                            "modelo": item["modelo_documental"],
+                            "titulo": item["titulo"],
+                            "campos": item["campos_xml_conferir"] or "-",
+                            "correcao": item["como_corrigir"],
+                        }
+                        for item in structured_candidates
+                    ],
+                },
+            }
+        )
+
     if rows:
         rich_blocks.append(
             {
@@ -2019,19 +2246,58 @@ def _tool_lookup_error_or_faq(args: dict[str, Any], _ctx: ToolContext) -> ToolOu
             }
         )
 
-    return ToolOutcome(
-        ok=True,
-        summary=catalog_entry.how_to_fix if catalog_entry else faq_res.get("answer", ""),
-        data={
-            "catalog_entry": catalog_entry.model_dump() if catalog_entry else None,
+    if catalog_entry:
+        info = structured_candidates[0]
+        summary = f"Código {catalog_entry.code} ({info['modelo_documental']}): {catalog_entry.title}."
+        llm_ctx: dict[str, Any] = {
+            "trust": "server_authoritative",
+            "ambiguidade_modelos": False,
+            "erro": info,
+            "faqs_relacionados": rows[:3],
+        }
+        followups = [
+            f"Ver regras ou Notas Técnicas de {info['modelo_documental']}",
+            "Listar notas rejeitadas",
+            "Consultar tabela CFOP",
+        ]
+    elif len(structured_candidates) > 1:
+        models_label = ", ".join(item["modelo_documental"] for item in structured_candidates)
+        summary = f"O código {lookup_key} possui definições distintas por modelo ({models_label})."
+        llm_ctx = {
+            "trust": "server_authoritative",
+            "ambiguidade_modelos": True,
+            "codigo": lookup_key,
+            "candidatos": structured_candidates,
+            "faqs_relacionados": rows[:3],
+        }
+        followups = [f"Detalhar {lookup_key} para {item['modelo_documental']}" for item in structured_candidates[:3]]
+    else:
+        summary = faq_res.get("answer", "")
+        llm_ctx = {
+            "trust": "server_authoritative",
+            "ambiguidade_modelos": False,
+            "modelo_inferido": inferred_model,
             "faq_answer": faq_res,
-        },
-        rich_blocks=rich_blocks,
-        followups=[
+            "faqs_relacionados": rows[:3],
+        }
+        followups = [
             "Listar notas rejeitadas",
             "Consultar Notas Técnicas da SEFAZ",
             "Consultar tabela CFOP",
-        ],
+        ]
+
+    return ToolOutcome(
+        ok=True,
+        summary=summary,
+        data={
+            "catalog_entry": catalog_entry.model_dump() if catalog_entry else None,
+            "candidate_entries": [c.model_dump() for c in candidates] if len(candidates) > 1 else [],
+            "catalog_summary": structured_candidates[0] if catalog_entry else None,
+            "faq_answer": faq_res,
+        },
+        rich_blocks=rich_blocks,
+        followups=followups,
+        llm_context=llm_ctx,
     )
 
 
@@ -2458,10 +2724,10 @@ def _tool_search_web_fiscal(args: dict[str, Any], ctx: ToolContext) -> ToolOutco
         rich_blocks.append(
             {
                 "type": "alert",
-                "title": "Sem resultados diretos da busca web",
+                "title": "Sem resultados diretos em portais tributários",
                 "data": {
                     "level": "info",
-                    "message": "Os provedores web externos não retornaram resultados relevantes; utilizei as bases fiscais locais.",
+                    "message": "Os portais tributários externos não retornaram resultados relevantes; utilizei as bases fiscais locais.",
                 },
             }
         )
@@ -2472,15 +2738,15 @@ def _tool_search_web_fiscal(args: dict[str, Any], ctx: ToolContext) -> ToolOutco
         for doc in learned_matches:
             summary_lines.append(f"- **{doc['filename']}** ({doc['file_type']}): {doc['summary'][:240]}")
     if web_results:
-        summary_lines.append(f"Encontrei **{len(web_results)} referência(s) na web** para *{query}*:")
+        summary_lines.append(f"Encontrei **{len(web_results)} referência(s) em portais tributários** para *{query}*:")
         for r in web_results[:4]:
-            tag = f"[{r['official']} • {r.get('provider', 'Web')}] "
+            tag = f"[{r['official']} • {r.get('provider', 'Portal Tributário')}] "
             snippet_txt = f" — {r['snippet']}" if r["snippet"] else ""
             summary_lines.append(f"- {tag}[{r['title']}]({r['url']}){snippet_txt}")
     elif local_faq.get("answer") and not learned_matches:
         summary_lines.append(str(local_faq["answer"]))
     elif not learned_matches:
-        summary_lines.append(f"Não encontrei resultados online nem correspondência exata para '{query}'.")
+        summary_lines.append(f"Não encontrei referências em portais tributários nem correspondência exata para '{query}'.")
 
     followups = [
         "Ver Notas Técnicas recentes da SEFAZ",

@@ -17,6 +17,7 @@ class ErrorCatalogEntry(BaseModel):
     how_to_fix: str
     document_model: str | None = None
     source: str | None = None
+    rules: list[dict[str, str]] | None = None
 
 
 ERROR_CATALOG: dict[str, ErrorCatalogEntry] = {
@@ -133,6 +134,14 @@ def _normalize_document_model(document_model: str | None) -> str | None:
         "DPS": "NFS-E/DPS",
         "NFS-E": "NFS-E/DPS",
         "NFS-E/DPS": "NFS-E/DPS",
+        "CTE": "CT-E",
+        "CT-E": "CT-E",
+        "CTEOS": "CT-E OS",
+        "CTE-OS": "CT-E OS",
+        "CT-EOS": "CT-E OS",
+        "MODELO67": "CT-E OS",
+        "NFE/NFCE": "NF-E/NFC-E",
+        "NF-E/NFC-E": "NF-E/NFC-E",
     }
     return aliases.get(normalized, normalized or None)
 
@@ -156,24 +165,136 @@ def _entry_matches_model(entry: ErrorCatalogEntry, document_model: str | None) -
     return entry_model == document_model
 
 
+def _enrich_static_entry(
+    entry: ErrorCatalogEntry,
+    imported_entries: tuple[ErrorCatalogEntry, ...],
+) -> ErrorCatalogEntry:
+    matches = [
+        imported
+        for imported in imported_entries
+        if imported.code.upper() == entry.code.upper()
+        and _entry_matches_model(imported, "NF-E")
+    ]
+    if not matches:
+        return entry
+    descriptions = [entry.description]
+    fixes = [entry.how_to_fix]
+    sources = [entry.source] if entry.source else []
+    rules = list(entry.rules or [])
+    for imported in matches:
+        if imported.description and imported.description not in descriptions:
+            descriptions.append(imported.description)
+        if imported.how_to_fix and imported.how_to_fix not in fixes:
+            fixes.append(imported.how_to_fix)
+        if imported.source and imported.source not in sources:
+            sources.append(imported.source)
+        for rule in imported.rules or []:
+            if rule not in rules:
+                rules.append(rule)
+    return entry.model_copy(
+        update={
+            "description": "\n".join(descriptions),
+            "how_to_fix": "\n".join(fixes),
+            "document_model": entry.document_model or "NF-e",
+            "source": "; ".join(sources) or None,
+            "rules": rules or None,
+        }
+    )
+
+
+def _dedup_entries(entries: list[ErrorCatalogEntry], imported_entries: tuple[ErrorCatalogEntry, ...]) -> list[ErrorCatalogEntry]:
+    seen: set[tuple[str | None, str]] = set()
+    ordered: list[ErrorCatalogEntry] = []
+    for entry in entries:
+        resolved = (
+            _enrich_static_entry(entry, imported_entries)
+            if entry.code.upper() in ERROR_CATALOG and _entry_matches_model(entry, "NF-E")
+            else entry
+        )
+        key = (_normalize_document_model(resolved.document_model), resolved.code.upper())
+        if key in seen:
+            continue
+        seen.add(key)
+        ordered.append(resolved)
+    return ordered
+
+
+_MODEL_SORT_ORDER = {
+    "NF-E": 0,
+    "NFC-E": 1,
+    "NF-E/NFC-E": 2,
+    "CT-E OS": 3,
+    "NFS-E/DPS": 4,
+}
+
+
+def lookup_error_candidates(
+    query: str,
+    document_model: str | None = None,
+    *,
+    limit: int = 6,
+) -> list[ErrorCatalogEntry]:
+    """Retorna todas as entradas candidatas (multi-modelo quando aplicável)."""
+    normalized = query.strip().upper()
+    if not normalized:
+        return []
+    normalized_model = _normalize_document_model(document_model)
+    imported_entries = _imported_error_entries()
+
+    if normalized_model:
+        single = lookup_error_code(query, document_model)
+        return [single] if single else []
+
+    exact: list[ErrorCatalogEntry] = []
+    curated = ERROR_CATALOG.get(normalized)
+    if curated:
+        exact.append(curated)
+    exact.extend(entry for entry in imported_entries if entry.code.upper() == normalized)
+    if exact:
+        deduped = _dedup_entries(exact, imported_entries)
+        deduped.sort(key=lambda e: (_MODEL_SORT_ORDER.get(_normalize_document_model(e.document_model) or "", 99), e.code))
+        return deduped[:limit]
+
+    entries = [*ERROR_CATALOG.values(), *imported_entries]
+    partial = [
+        entry
+        for entry in entries
+        if normalized in entry.code.upper() or normalized in entry.title.upper()
+    ]
+    deduped = _dedup_entries(partial, imported_entries)
+    deduped.sort(key=lambda e: (_MODEL_SORT_ORDER.get(_normalize_document_model(e.document_model) or "", 99), e.code))
+    return deduped[:limit]
+
+
 def lookup_error_code(query: str, document_model: str | None = None) -> ErrorCatalogEntry | None:
     """Busca erros considerando o modelo documental quando ele for informado."""
     normalized = query.strip().upper()
     if not normalized:
         return None
     normalized_model = _normalize_document_model(document_model)
-    entries = [*ERROR_CATALOG.values(), *_imported_error_entries()]
-    exact_matches = [entry for entry in entries if entry.code.upper() == normalized]
+    imported_entries = _imported_error_entries()
+    curated = ERROR_CATALOG.get(normalized)
+    if curated and (not normalized_model or _entry_matches_model(curated, normalized_model)):
+        return _enrich_static_entry(curated, imported_entries)
+
+    exact_matches = [entry for entry in imported_entries if entry.code.upper() == normalized]
     if exact_matches:
         if normalized_model:
             exact_matches = [entry for entry in exact_matches if _entry_matches_model(entry, normalized_model)]
-        if exact_matches:
-            return exact_matches[0]
-        return None
+            exact_matches.sort(
+                key=lambda entry: _normalize_document_model(entry.document_model) != normalized_model
+            )
+            return exact_matches[0] if exact_matches else None
+        models = {_normalize_document_model(entry.document_model) for entry in exact_matches}
+        return exact_matches[0] if len(models) == 1 else None
 
+    entries = [*ERROR_CATALOG.values(), *imported_entries]
+    matches = []
     for entry in entries:
         if not _entry_matches_model(entry, normalized_model):
             continue
         if normalized in entry.code.upper() or normalized in entry.title.upper():
-            return entry
+            matches.append(entry)
+    if normalized_model or len({_normalize_document_model(entry.document_model) for entry in matches}) <= 1:
+        return matches[0] if matches else None
     return None

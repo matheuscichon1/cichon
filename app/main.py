@@ -182,13 +182,16 @@ def healthcheck_details() -> dict[str, object]:
 
 
 @app.get("/api/errors/{code}", response_model=ErrorCatalogEntry)
-def get_error_explanation(code: str) -> ErrorCatalogEntry:
-    """Retorna explicação amigável e orientação de correção para um código de erro."""
-    entry = lookup_error_code(code)
+def get_error_explanation(code: str, document_model: str | None = None) -> ErrorCatalogEntry:
+    """Retorna orientação para um código fiscal, filtrada pelo modelo documental."""
+    entry = lookup_error_code(code, document_model)
     if entry is None:
         raise HTTPException(
             status_code=404,
-            detail=f"Código '{code}' não encontrado no catálogo. Tente códigos como 204, 564, 610 ou CHAVE_INVALIDA.",
+            detail=(
+                f"Código '{code}' não encontrado ou ambíguo. Informe document_model "
+                "(NF-e, NFC-e, NFS-e/DPS ou CT-e OS) quando aplicável."
+            ),
         )
     return entry
 

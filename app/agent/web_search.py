@@ -29,17 +29,84 @@ _OFFICIAL_DOMAINS = (
     "sefaz",
     "encat",
     "bcb.gov.br",
+    "lexml.gov.br",
+    "camara.leg.br",
+    "senado.leg.br",
+    "congressonacional.leg.br",
+    "nfse.gov.br",
+    "sintegra.gov.br",
 )
 
-_TRUSTED_DOMAINS = (
-    "pt.wikipedia.org",
+_TAX_CONSULTATION_DOMAINS = (
     "cfc.org.br",
     "fenacon.org.br",
     "contabeis.com.br",
-    "jornalcontabil.com.br",
-    "valor.globo.com",
-    "agenciabrasil.ebc.com.br",
+    "econeteditora.com.br",
+    "cenofisco.com.br",
+    "iob.com.br",
+    "lefevre.com.br",
+    "systax.com.br",
+    "taxpratico.com.br",
+    "portaltributario.com.br",
+    "spedbrasil.com.br",
+    "normaslegais.com.br",
+    "tributario.com.br",
+    "fiscodata.com.br",
+)
+
+_BLOCKED_DOMAINS = (
+    "wikipedia.org",
+    "wikimedia.org",
+    "news.google.com",
+    "globo.com",
     "infomoney.com.br",
+    "agenciabrasil.ebc.com.br",
+    "jornalcontabil.com.br",
+    "uol.com.br",
+    "folha.uol.com.br",
+    "estadao.com.br",
+    "cnnbrasil.com.br",
+    "bbc.com",
+    "bbc.co.uk",
+    "r7.com",
+    "terra.com.br",
+    "ig.com.br",
+    "exame.com",
+    "forbes.com.br",
+    "poder360.com.br",
+    "metropoles.com",
+    "gazetadopovo.com.br",
+    "correiobraziliense.com.br",
+    "youtube.com",
+    "facebook.com",
+    "instagram.com",
+    "twitter.com",
+    "x.com",
+    "linkedin.com",
+)
+
+_TAX_TAVILY_DOMAINS = [
+    "gov.br",
+    "planalto.gov.br",
+    "confaz.fazenda.gov.br",
+    "lexml.gov.br",
+    "cfc.org.br",
+    "fenacon.org.br",
+    "contabeis.com.br",
+    "econeteditora.com.br",
+    "cenofisco.com.br",
+    "iob.com.br",
+    "lefevre.com.br",
+    "systax.com.br",
+    "portaltributario.com.br",
+    "spedbrasil.com.br",
+    "normaslegais.com.br",
+]
+
+_TAX_SITE_FILTER = (
+    "(site:gov.br OR site:planalto.gov.br OR site:confaz.fazenda.gov.br "
+    "OR site:contabeis.com.br OR site:econeteditora.com.br "
+    "OR site:cenofisco.com.br OR site:iob.com.br OR site:cfc.org.br)"
 )
 
 
@@ -71,13 +138,38 @@ def _extract_keywords(query: str) -> list[str]:
     return [t for t in tokens if t not in _STOPWORDS]
 
 
-def _classify_domain(url: str) -> tuple[str, int]:
-    domain = urllib.parse.urlparse(url).netloc.lower()
-    if any(tag in domain for tag in _OFFICIAL_DOMAINS):
+def _host_matches_suffix(host: str, suffix: str) -> bool:
+    return host == suffix or host.endswith(f".{suffix}")
+
+
+def _host_matches_official_token(host: str, token: str) -> bool:
+    if "." in token:
+        return _host_matches_suffix(host, token)
+    return token in host.split(".")
+
+
+def is_tax_consultation_url(url: str) -> bool:
+    """Aceita somente URLs oficiais (.gov.br, SEFAZ, Receita, Planalto) ou portais de consulta tributária."""
+    parsed = urllib.parse.urlparse((url or "").strip())
+    if parsed.scheme not in {"http", "https"}:
+        return False
+    host = (parsed.hostname or "").lower()
+    if not host:
+        return False
+    if any(_host_matches_suffix(host, blocked) for blocked in _BLOCKED_DOMAINS):
+        return False
+    if any(_host_matches_official_token(host, dom) for dom in _OFFICIAL_DOMAINS):
+        return True
+    return any(_host_matches_suffix(host, dom) for dom in _TAX_CONSULTATION_DOMAINS)
+
+
+def _classify_domain(url: str) -> tuple[str, int] | None:
+    if not is_tax_consultation_url(url):
+        return None
+    host = (urllib.parse.urlparse(url).hostname or "").lower()
+    if any(_host_matches_official_token(host, tag) for tag in _OFFICIAL_DOMAINS):
         return "Oficial", 4
-    if any(tag in domain for tag in _TRUSTED_DOMAINS):
-        return "Referência", 2
-    return "Web", 1
+    return "Consulta Tributária", 2
 
 
 def _relevance_score(query_tokens: list[str], title: str, snippet: str, domain_bonus: int) -> int:
@@ -102,7 +194,9 @@ def _search_tavily(query: str, limit: int = 5) -> list[dict[str, Any]]:
                     "api_key": api_key,
                     "query": query,
                     "search_depth": "basic",
-                    "max_results": limit,
+                    "max_results": limit * 2,
+                    "include_domains": _TAX_TAVILY_DOMAINS,
+                    "exclude_domains": list(_BLOCKED_DOMAINS),
                 },
             )
             resp.raise_for_status()
@@ -110,9 +204,10 @@ def _search_tavily(query: str, limit: int = 5) -> list[dict[str, Any]]:
         out: list[dict[str, Any]] = []
         for item in data.get("results") or []:
             href = str(item.get("url") or "")
-            if not href.startswith(("http://", "https://")):
+            classified = _classify_domain(href)
+            if classified is None:
                 continue
-            origin, bonus = _classify_domain(href)
+            origin, bonus = classified
             out.append(
                 {
                     "title": str(item.get("title") or href),
@@ -145,9 +240,10 @@ def _search_serper(query: str, limit: int = 5) -> list[dict[str, Any]]:
         out: list[dict[str, Any]] = []
         for item in data.get("organic") or []:
             href = str(item.get("link") or "")
-            if not href.startswith(("http://", "https://")):
+            classified = _classify_domain(href)
+            if classified is None:
                 continue
-            origin, bonus = _classify_domain(href)
+            origin, bonus = classified
             out.append(
                 {
                     "title": str(item.get("title") or href),
@@ -164,44 +260,7 @@ def _search_serper(query: str, limit: int = 5) -> list[dict[str, Any]]:
         return []
 
 
-def _search_google_news_rss(query: str, limit: int = 5) -> list[dict[str, Any]]:
-    try:
-        with httpx.Client(follow_redirects=True, timeout=6.0, headers={"User-Agent": "Mozilla/5.0"}) as client:
-            resp = client.get(
-                "https://news.google.com/rss/search",
-                params={"q": query, "hl": "pt-BR", "gl": "BR", "ceid": "BR:pt-419"},
-            )
-            resp.raise_for_status()
-        root = etree.fromstring(resp.content)
-        out: list[dict[str, Any]] = []
-        for item in root.xpath("//item")[: limit * 2]:
-            title = " ".join((item.findtext("title") or "").split())
-            link = (item.findtext("link") or "").strip()
-            pub_date = (item.findtext("pubDate") or "").strip()
-            source_el = item.find("source")
-            source_name = source_el.text.strip() if source_el is not None and source_el.text else ""
-            source_url = source_el.get("url", "") if source_el is not None else ""
-            if not title or not link:
-                continue
-            origin, bonus = _classify_domain(source_url or link)
-            if any(k in source_name.lower() for k in ("receita", "fazenda", "governo", "gov.br", "sefaz", "câmara", "senado")):
-                origin, bonus = "Oficial", 4
-            desc = _strip_html(item.findtext("description") or "")
-            snippet = f"{source_name} ({pub_date[:16]}): {desc}" if source_name else desc
-            out.append(
-                {
-                    "title": title,
-                    "url": link,
-                    "domain": urllib.parse.urlparse(source_url or link).netloc.lower(),
-                    "snippet": snippet[:240],
-                    "official": origin,
-                    "provider": "Google News",
-                    "_bonus": bonus,
-                }
-            )
-        return out
-    except Exception:
-        return []
+
 
 
 def _search_bing_rss(query: str, limit: int = 5) -> list[dict[str, Any]]:
@@ -222,9 +281,12 @@ def _search_bing_rss(query: str, limit: int = 5) -> list[dict[str, Any]]:
             title = " ".join((item.findtext("title") or "").split())
             link = (item.findtext("link") or "").strip()
             desc = _strip_html(item.findtext("description") or "")
-            if not title or not link.startswith(("http://", "https://")):
+            if not title:
                 continue
-            origin, bonus = _classify_domain(link)
+            classified = _classify_domain(link)
+            if classified is None:
+                continue
+            origin, bonus = classified
             out.append(
                 {
                     "title": title,
@@ -232,7 +294,7 @@ def _search_bing_rss(query: str, limit: int = 5) -> list[dict[str, Any]]:
                     "domain": urllib.parse.urlparse(link).netloc.lower(),
                     "snippet": desc[:240],
                     "official": origin,
-                    "provider": "Bing",
+                    "provider": "Bing Tributário",
                     "_bonus": bonus,
                 }
             )
@@ -241,61 +303,7 @@ def _search_bing_rss(query: str, limit: int = 5) -> list[dict[str, Any]]:
         return []
 
 
-def _search_wikipedia_pt(query: str, limit: int = 2) -> list[dict[str, Any]]:
-    headers = {"User-Agent": "KMMSysFiscalAgent/1.0 (https://antigravity.google)"}
-    try:
-        with httpx.Client(follow_redirects=True, timeout=5.0, headers=headers) as client:
-            resp = client.get(
-                "https://pt.wikipedia.org/w/api.php",
-                params={
-                    "action": "query",
-                    "list": "search",
-                    "srsearch": query,
-                    "srlimit": limit,
-                    "format": "json",
-                    "utf8": "1",
-                },
-            )
-            resp.raise_for_status()
-            hits = (resp.json().get("query") or {}).get("search") or []
-            if not hits:
-                return []
-            page_ids = "|".join(str(h["pageid"]) for h in hits if "pageid" in h)
-            ext_resp = client.get(
-                "https://pt.wikipedia.org/w/api.php",
-                params={
-                    "action": "query",
-                    "pageids": page_ids,
-                    "prop": "extracts|info",
-                    "exintro": "1",
-                    "explaintext": "1",
-                    "inprop": "url",
-                    "format": "json",
-                },
-            )
-            ext_resp.raise_for_status()
-            pages = (ext_resp.json().get("query") or {}).get("pages") or {}
-        out: list[dict[str, Any]] = []
-        for page in pages.values():
-            title = str(page.get("title") or "")
-            fullurl = str(page.get("fullurl") or "")
-            extract = " ".join(str(page.get("extract") or "").split())
-            if not title or not fullurl or not extract:
-                continue
-            out.append(
-                {
-                    "title": f"{title} — Wikipédia",
-                    "url": fullurl,
-                    "domain": "pt.wikipedia.org",
-                    "snippet": extract[:280],
-                    "official": "Referência",
-                    "provider": "Wikipedia",
-                    "_bonus": 2,
-                }
-            )
-        return out
-    except Exception:
-        return []
+
 
 
 def _search_ddg_html(query: str, limit: int = 4) -> list[dict[str, Any]]:
@@ -313,7 +321,7 @@ def _search_ddg_html(query: str, limit: int = 4) -> list[dict[str, Any]]:
             resp = client.get(url)
             resp.raise_for_status()
         tree = html.fromstring(resp.text)
-        for node in tree.xpath("//div[contains(@class, 'result')]")[: limit * 2]:
+        for node in tree.xpath("//div[contains(@class, 'result')]")[: limit * 3]:
             title_el = node.xpath(".//a[contains(@class, 'result__a')]")
             snippet_el = node.xpath(".//*[contains(@class, 'result__snippet')]")
             if not title_el:
@@ -321,9 +329,12 @@ def _search_ddg_html(query: str, limit: int = 4) -> list[dict[str, Any]]:
             title = " ".join(title_el[0].text_content().split())
             href = _clean_ddg_href(title_el[0].get("href") or "")
             snippet = " ".join(snippet_el[0].text_content().split()) if snippet_el else ""
-            if not title or not href.startswith(("http://", "https://")):
+            if not title:
                 continue
-            origin, bonus = _classify_domain(href)
+            classified = _classify_domain(href)
+            if classified is None:
+                continue
+            origin, bonus = classified
             out.append(
                 {
                     "title": title,
@@ -331,7 +342,7 @@ def _search_ddg_html(query: str, limit: int = 4) -> list[dict[str, Any]]:
                     "domain": urllib.parse.urlparse(href).netloc.lower(),
                     "snippet": snippet[:240],
                     "official": origin,
-                    "provider": "DuckDuckGo",
+                    "provider": "DuckDuckGo Tributário",
                     "_bonus": bonus,
                 }
             )
@@ -340,43 +351,49 @@ def _search_ddg_html(query: str, limit: int = 4) -> list[dict[str, Any]]:
     return out
 
 
+def _build_tax_query(query: str, *, fiscal_context: bool) -> tuple[str, str]:
+    clean_q = " ".join((query or "").split()).strip()
+    tax_q = clean_q
+    if fiscal_context and not any(
+        k in clean_q.lower()
+        for k in ("gov.br", "sefaz", "planalto", "nf-e", "nfe", "nfs-e", "icms", "ibs", "cbs", "brasil", "tribut")
+    ):
+        tax_q = f"{clean_q} legislação tributária Brasil"
+    scoped_q = tax_q if "site:" in tax_q.lower() else f"{tax_q} {_TAX_SITE_FILTER}"
+    return tax_q, scoped_q
+
+
 def search_web_sources(
     query: str,
     *,
     fiscal_context: bool = True,
     limit: int = 6,
 ) -> list[dict[str, str]]:
-    """Pesquisa online multi-provedor (Tavily/Serper, Google News RSS, Bing RSS, Wikipedia PT e DuckDuckGo)."""
+    """Pesquisa online restrita a portais oficiais e sites voltados à consulta tributária."""
     clean_q = " ".join((query or "").split()).strip()
     if not clean_q:
         return []
 
-    search_q = clean_q
-    if fiscal_context and not any(
-        k in clean_q.lower()
-        for k in ("gov.br", "sefaz", "planalto", "nf-e", "nfe", "nfs-e", "icms", "ibs", "cbs", "brasil", "tribut")
-    ):
-        search_q = f"{clean_q} legislação fiscal Brasil"
-
+    tavily_q, scoped_q = _build_tax_query(clean_q, fiscal_context=fiscal_context)
     keywords = _extract_keywords(clean_q)
     candidates: list[dict[str, Any]] = []
 
-    # 1. Provedores premium via API key (se configurados)
-    candidates.extend(_search_tavily(search_q, limit=limit))
-    candidates.extend(_search_serper(search_q, limit=limit))
+    # 1. Provedores via API key restritos a domínios tributários
+    candidates.extend(_search_tavily(tavily_q, limit=limit))
+    candidates.extend(_search_serper(scoped_q, limit=limit))
 
-    # 2. Provedores gratuitos estruturados (RSS + API oficial)
-    candidates.extend(_search_google_news_rss(search_q, limit=limit))
-    candidates.extend(_search_bing_rss(search_q, limit=limit))
-    candidates.extend(_search_wikipedia_pt(clean_q, limit=2))
+    # 2. Busca estruturada direcionada apenas a portais oficiais e tributários (sem Wikipédia/notícias)
+    candidates.extend(_search_bing_rss(scoped_q, limit=limit))
 
-    # 3. Fallback DuckDuckGo HTML caso os demais retornem pouco resultado relevante
+    # 3. Fallback DuckDuckGo HTML com filtro estrito de domínios tributários
     if len(candidates) < 3:
-        candidates.extend(_search_ddg_html(search_q, limit=limit))
+        candidates.extend(_search_ddg_html(scoped_q, limit=limit))
 
     dedup: dict[str, dict[str, Any]] = {}
     for item in candidates:
         url = item["url"]
+        if not is_tax_consultation_url(url):
+            continue
         rel = _relevance_score(keywords, item["title"], item["snippet"], int(item.get("_bonus", 1)))
         if rel <= 0:
             continue

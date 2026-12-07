@@ -464,8 +464,10 @@ OFFICIAL_LEGISLATION_INDEX: list[dict[str, str]] = [
 
 
 def _search_web_legislation(question: str, limit: int = 3) -> list[dict[str, str]]:
-    """Busca referências na web e na base oficial de legislações vigentes, priorizando portais oficiais."""
-    query = f"{question.strip()} legislação fiscal Brasil gov.br planalto sefaz"
+    """Busca referências em portais tributários e na base oficial de legislações vigentes."""
+    from app.agent.web_search import _TAX_SITE_FILTER, _clean_ddg_href, is_tax_consultation_url
+
+    query = f"{question.strip()} legislação tributária Brasil {_TAX_SITE_FILTER}"
     url = f"https://html.duckduckgo.com/html/?q={urllib.parse.quote_plus(query)}"
     headers = {
         "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
@@ -482,9 +484,9 @@ def _search_web_legislation(question: str, limit: int = 3) -> list[dict[str, str
                     if not title_el:
                         continue
                     title = " ".join(title_el[0].text_content().split())
-                    href = title_el[0].get("href") or ""
+                    href = _clean_ddg_href(title_el[0].get("href") or "")
                     snippet = " ".join(snippet_el[0].text_content().split()) if snippet_el else ""
-                    if not title or not href:
+                    if not title or not href or not is_tax_consultation_url(href):
                         continue
                     is_official = any(dom in href.lower() for dom in ("gov.br", "planalto.gov.br", "fazenda", "confaz", "receita"))
                     results.append({"title": title, "url": href, "snippet": snippet, "official": "1" if is_official else "0"})
