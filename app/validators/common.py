@@ -23,7 +23,7 @@ VALID_PIS_COFINS_CST = {
 }
 VALID_IPI_CST = {"00", "01", "02", "03", "04", "05", "49", "50", "51", "52", "53", "54", "55", "99"}
 
-DEFAULT_TOLERANCE = Decimal("0.02")
+DEFAULT_TOLERANCE = Decimal("0.01")
 
 
 def digits_only(value: str | None) -> str:

@@ -1,0 +1,470 @@
+"""Motor multi-provedor de busca online e leitura segura de páginas web para o Chat-First."""
+
+from __future__ import annotations
+
+import ipaddress
+import os
+import re
+import socket
+import urllib.parse
+from typing import Any
+
+import httpx
+from lxml import etree, html
+
+_STOPWORDS = {
+    "a", "o", "os", "as", "um", "uma", "de", "do", "da", "dos", "das",
+    "em", "no", "na", "nos", "nas", "para", "por", "com", "sem", "sobre",
+    "que", "qual", "quais", "como", "onde", "quando", "porque", "por que",
+    "e", "ou", "é", "sao", "são", "me", "explique", "pesquise", "busque",
+    "procure", "web", "internet", "brasil", "fiscal", "tributario", "tributário",
+}
+
+_OFFICIAL_DOMAINS = (
+    "gov.br",
+    "planalto.gov.br",
+    "fazenda",
+    "confaz",
+    "receita",
+    "sefaz",
+    "encat",
+    "bcb.gov.br",
+)
+
+_TRUSTED_DOMAINS = (
+    "pt.wikipedia.org",
+    "cfc.org.br",
+    "fenacon.org.br",
+    "contabeis.com.br",
+    "jornalcontabil.com.br",
+    "valor.globo.com",
+    "agenciabrasil.ebc.com.br",
+    "infomoney.com.br",
+)
+
+
+def _clean_ddg_href(raw_href: str) -> str:
+    href = (raw_href or "").strip()
+    if href.startswith("//"):
+        href = "https:" + href
+    if "duckduckgo.com/l/?" in href:
+        parsed = urllib.parse.urlparse(href)
+        qs = urllib.parse.parse_qs(parsed.query)
+        uddg = qs.get("uddg")
+        if uddg and uddg[0]:
+            return urllib.parse.unquote(uddg[0])
+    return href
+
+
+def _strip_html(raw: str) -> str:
+    if not raw:
+        return ""
+    try:
+        txt = html.fromstring(f"<div>{raw}</div>").text_content()
+        return " ".join(txt.split())
+    except Exception:
+        return " ".join(re.sub(r"<[^>]+>", " ", raw).split())
+
+
+def _extract_keywords(query: str) -> list[str]:
+    tokens = re.findall(r"[a-zA-Z0-9À-ÿ]{3,}", (query or "").lower())
+    return [t for t in tokens if t not in _STOPWORDS]
+
+
+def _classify_domain(url: str) -> tuple[str, int]:
+    domain = urllib.parse.urlparse(url).netloc.lower()
+    if any(tag in domain for tag in _OFFICIAL_DOMAINS):
+        return "Oficial", 4
+    if any(tag in domain for tag in _TRUSTED_DOMAINS):
+        return "Referência", 2
+    return "Web", 1
+
+
+def _relevance_score(query_tokens: list[str], title: str, snippet: str, domain_bonus: int) -> int:
+    hay = f"{title} {snippet}".lower()
+    if not query_tokens:
+        return domain_bonus
+    hits = sum(1 for t in query_tokens if t in hay)
+    if hits == 0:
+        return 0
+    return hits * 3 + domain_bonus
+
+
+def _search_tavily(query: str, limit: int = 5) -> list[dict[str, Any]]:
+    api_key = os.getenv("TAVILY_API_KEY", "").strip()
+    if not api_key:
+        return []
+    try:
+        with httpx.Client(timeout=8.0) as client:
+            resp = client.post(
+                "https://api.tavily.com/search",
+                json={
+                    "api_key": api_key,
+                    "query": query,
+                    "search_depth": "basic",
+                    "max_results": limit,
+                },
+            )
+            resp.raise_for_status()
+            data = resp.json()
+        out: list[dict[str, Any]] = []
+        for item in data.get("results") or []:
+            href = str(item.get("url") or "")
+            if not href.startswith(("http://", "https://")):
+                continue
+            origin, bonus = _classify_domain(href)
+            out.append(
+                {
+                    "title": str(item.get("title") or href),
+                    "url": href,
+                    "domain": urllib.parse.urlparse(href).netloc.lower(),
+                    "snippet": " ".join(str(item.get("content") or "").split())[:260],
+                    "official": origin,
+                    "provider": "Tavily",
+                    "_bonus": bonus + 2,
+                }
+            )
+        return out
+    except Exception:
+        return []
+
+
+def _search_serper(query: str, limit: int = 5) -> list[dict[str, Any]]:
+    api_key = os.getenv("SERPER_API_KEY", "").strip()
+    if not api_key:
+        return []
+    try:
+        with httpx.Client(timeout=8.0) as client:
+            resp = client.post(
+                "https://google.serper.dev/search",
+                headers={"X-API-KEY": api_key, "Content-Type": "application/json"},
+                json={"q": query, "gl": "br", "hl": "pt-br", "num": limit},
+            )
+            resp.raise_for_status()
+            data = resp.json()
+        out: list[dict[str, Any]] = []
+        for item in data.get("organic") or []:
+            href = str(item.get("link") or "")
+            if not href.startswith(("http://", "https://")):
+                continue
+            origin, bonus = _classify_domain(href)
+            out.append(
+                {
+                    "title": str(item.get("title") or href),
+                    "url": href,
+                    "domain": urllib.parse.urlparse(href).netloc.lower(),
+                    "snippet": " ".join(str(item.get("snippet") or "").split())[:260],
+                    "official": origin,
+                    "provider": "Google/Serper",
+                    "_bonus": bonus + 2,
+                }
+            )
+        return out
+    except Exception:
+        return []
+
+
+def _search_google_news_rss(query: str, limit: int = 5) -> list[dict[str, Any]]:
+    try:
+        with httpx.Client(follow_redirects=True, timeout=6.0, headers={"User-Agent": "Mozilla/5.0"}) as client:
+            resp = client.get(
+                "https://news.google.com/rss/search",
+                params={"q": query, "hl": "pt-BR", "gl": "BR", "ceid": "BR:pt-419"},
+            )
+            resp.raise_for_status()
+        root = etree.fromstring(resp.content)
+        out: list[dict[str, Any]] = []
+        for item in root.xpath("//item")[: limit * 2]:
+            title = " ".join((item.findtext("title") or "").split())
+            link = (item.findtext("link") or "").strip()
+            pub_date = (item.findtext("pubDate") or "").strip()
+            source_el = item.find("source")
+            source_name = source_el.text.strip() if source_el is not None and source_el.text else ""
+            source_url = source_el.get("url", "") if source_el is not None else ""
+            if not title or not link:
+                continue
+            origin, bonus = _classify_domain(source_url or link)
+            if any(k in source_name.lower() for k in ("receita", "fazenda", "governo", "gov.br", "sefaz", "câmara", "senado")):
+                origin, bonus = "Oficial", 4
+            desc = _strip_html(item.findtext("description") or "")
+            snippet = f"{source_name} ({pub_date[:16]}): {desc}" if source_name else desc
+            out.append(
+                {
+                    "title": title,
+                    "url": link,
+                    "domain": urllib.parse.urlparse(source_url or link).netloc.lower(),
+                    "snippet": snippet[:240],
+                    "official": origin,
+                    "provider": "Google News",
+                    "_bonus": bonus,
+                }
+            )
+        return out
+    except Exception:
+        return []
+
+
+def _search_bing_rss(query: str, limit: int = 5) -> list[dict[str, Any]]:
+    try:
+        with httpx.Client(
+            follow_redirects=True,
+            timeout=6.0,
+            headers={"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36"},
+        ) as client:
+            resp = client.get(
+                "https://www.bing.com/search",
+                params={"q": query, "format": "rss", "cc": "BR", "setLang": "pt-BR"},
+            )
+            resp.raise_for_status()
+        root = etree.fromstring(resp.content)
+        out: list[dict[str, Any]] = []
+        for item in root.xpath("//item")[: limit * 3]:
+            title = " ".join((item.findtext("title") or "").split())
+            link = (item.findtext("link") or "").strip()
+            desc = _strip_html(item.findtext("description") or "")
+            if not title or not link.startswith(("http://", "https://")):
+                continue
+            origin, bonus = _classify_domain(link)
+            out.append(
+                {
+                    "title": title,
+                    "url": link,
+                    "domain": urllib.parse.urlparse(link).netloc.lower(),
+                    "snippet": desc[:240],
+                    "official": origin,
+                    "provider": "Bing",
+                    "_bonus": bonus,
+                }
+            )
+        return out
+    except Exception:
+        return []
+
+
+def _search_wikipedia_pt(query: str, limit: int = 2) -> list[dict[str, Any]]:
+    headers = {"User-Agent": "KMMSysFiscalAgent/1.0 (https://antigravity.google)"}
+    try:
+        with httpx.Client(follow_redirects=True, timeout=5.0, headers=headers) as client:
+            resp = client.get(
+                "https://pt.wikipedia.org/w/api.php",
+                params={
+                    "action": "query",
+                    "list": "search",
+                    "srsearch": query,
+                    "srlimit": limit,
+                    "format": "json",
+                    "utf8": "1",
+                },
+            )
+            resp.raise_for_status()
+            hits = (resp.json().get("query") or {}).get("search") or []
+            if not hits:
+                return []
+            page_ids = "|".join(str(h["pageid"]) for h in hits if "pageid" in h)
+            ext_resp = client.get(
+                "https://pt.wikipedia.org/w/api.php",
+                params={
+                    "action": "query",
+                    "pageids": page_ids,
+                    "prop": "extracts|info",
+                    "exintro": "1",
+                    "explaintext": "1",
+                    "inprop": "url",
+                    "format": "json",
+                },
+            )
+            ext_resp.raise_for_status()
+            pages = (ext_resp.json().get("query") or {}).get("pages") or {}
+        out: list[dict[str, Any]] = []
+        for page in pages.values():
+            title = str(page.get("title") or "")
+            fullurl = str(page.get("fullurl") or "")
+            extract = " ".join(str(page.get("extract") or "").split())
+            if not title or not fullurl or not extract:
+                continue
+            out.append(
+                {
+                    "title": f"{title} — Wikipédia",
+                    "url": fullurl,
+                    "domain": "pt.wikipedia.org",
+                    "snippet": extract[:280],
+                    "official": "Referência",
+                    "provider": "Wikipedia",
+                    "_bonus": 2,
+                }
+            )
+        return out
+    except Exception:
+        return []
+
+
+def _search_ddg_html(query: str, limit: int = 4) -> list[dict[str, Any]]:
+    url = f"https://html.duckduckgo.com/html/?q={urllib.parse.quote_plus(query)}"
+    headers = {
+        "User-Agent": (
+            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+            "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+        ),
+        "Accept-Language": "pt-BR,pt;q=0.9,en;q=0.8",
+    }
+    out: list[dict[str, Any]] = []
+    try:
+        with httpx.Client(follow_redirects=True, timeout=6.0, headers=headers) as client:
+            resp = client.get(url)
+            resp.raise_for_status()
+        tree = html.fromstring(resp.text)
+        for node in tree.xpath("//div[contains(@class, 'result')]")[: limit * 2]:
+            title_el = node.xpath(".//a[contains(@class, 'result__a')]")
+            snippet_el = node.xpath(".//*[contains(@class, 'result__snippet')]")
+            if not title_el:
+                continue
+            title = " ".join(title_el[0].text_content().split())
+            href = _clean_ddg_href(title_el[0].get("href") or "")
+            snippet = " ".join(snippet_el[0].text_content().split()) if snippet_el else ""
+            if not title or not href.startswith(("http://", "https://")):
+                continue
+            origin, bonus = _classify_domain(href)
+            out.append(
+                {
+                    "title": title,
+                    "url": href,
+                    "domain": urllib.parse.urlparse(href).netloc.lower(),
+                    "snippet": snippet[:240],
+                    "official": origin,
+                    "provider": "DuckDuckGo",
+                    "_bonus": bonus,
+                }
+            )
+    except Exception:
+        return []
+    return out
+
+
+def search_web_sources(
+    query: str,
+    *,
+    fiscal_context: bool = True,
+    limit: int = 6,
+) -> list[dict[str, str]]:
+    """Pesquisa online multi-provedor (Tavily/Serper, Google News RSS, Bing RSS, Wikipedia PT e DuckDuckGo)."""
+    clean_q = " ".join((query or "").split()).strip()
+    if not clean_q:
+        return []
+
+    search_q = clean_q
+    if fiscal_context and not any(
+        k in clean_q.lower()
+        for k in ("gov.br", "sefaz", "planalto", "nf-e", "nfe", "nfs-e", "icms", "ibs", "cbs", "brasil", "tribut")
+    ):
+        search_q = f"{clean_q} legislação fiscal Brasil"
+
+    keywords = _extract_keywords(clean_q)
+    candidates: list[dict[str, Any]] = []
+
+    # 1. Provedores premium via API key (se configurados)
+    candidates.extend(_search_tavily(search_q, limit=limit))
+    candidates.extend(_search_serper(search_q, limit=limit))
+
+    # 2. Provedores gratuitos estruturados (RSS + API oficial)
+    candidates.extend(_search_google_news_rss(search_q, limit=limit))
+    candidates.extend(_search_bing_rss(search_q, limit=limit))
+    candidates.extend(_search_wikipedia_pt(clean_q, limit=2))
+
+    # 3. Fallback DuckDuckGo HTML caso os demais retornem pouco resultado relevante
+    if len(candidates) < 3:
+        candidates.extend(_search_ddg_html(search_q, limit=limit))
+
+    dedup: dict[str, dict[str, Any]] = {}
+    for item in candidates:
+        url = item["url"]
+        rel = _relevance_score(keywords, item["title"], item["snippet"], int(item.get("_bonus", 1)))
+        if rel <= 0:
+            continue
+        item["_score"] = rel
+        if url not in dedup or rel > dedup[url]["_score"]:
+            dedup[url] = item
+
+    ranked = sorted(dedup.values(), key=lambda r: r["_score"], reverse=True)
+    cleaned: list[dict[str, str]] = []
+    for item in ranked[: max(1, min(limit, 8))]:
+        item.pop("_score", None)
+        item.pop("_bonus", None)
+        cleaned.append({k: str(v) for k, v in item.items()})
+    return cleaned
+
+
+def _is_public_hostname(hostname: str) -> bool:
+    if not hostname:
+        return False
+    lower = hostname.lower()
+    if lower in {"localhost", "127.0.0.1", "::1"} or lower.endswith(".local"):
+        return False
+    try:
+        infos = socket.getaddrinfo(hostname, None)
+    except OSError:
+        return False
+    for info in infos:
+        addr = info[4][0]
+        try:
+            ip = ipaddress.ip_address(addr)
+        except ValueError:
+            return False
+        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:
+            return False
+    return True
+
+
+def fetch_web_page_summary(url: str, max_chars: int = 2400) -> dict[str, str] | None:
+    """Lê e extrai título e resumo textual de uma URL pública (com proteção anti-SSRF)."""
+    clean_url = (url or "").strip()
+    parsed = urllib.parse.urlparse(clean_url)
+    if parsed.scheme not in {"http", "https"} or not _is_public_hostname(parsed.hostname or ""):
+        return None
+
+    headers = {"User-Agent": "KMMSysFiscalAgent/1.0 (https://antigravity.google)"}
+    try:
+        with httpx.Client(follow_redirects=False, timeout=8.0, headers=headers) as client:
+            resp = client.get(clean_url)
+            if resp.status_code in {301, 302, 303, 307, 308}:
+                loc = resp.headers.get("location") or ""
+                loc_parsed = urllib.parse.urlparse(urllib.parse.urljoin(clean_url, loc))
+                if loc_parsed.scheme in {"http", "https"} and _is_public_hostname(loc_parsed.hostname or ""):
+                    resp = client.get(loc_parsed.geturl())
+            resp.raise_for_status()
+            ctype = (resp.headers.get("content-type") or "").lower()
+            if "html" not in ctype and "text" not in ctype and "xml" not in ctype:
+                return None
+            raw_bytes = resp.content[:400_000]
+        tree = html.fromstring(raw_bytes)
+        for bad in tree.xpath("//script|//style|//noscript|//nav|//footer"):
+            bad.drop_tree()
+        title = " ".join((tree.findtext(".//title") or clean_url).split())
+        paragraphs = [
+            " ".join(p.text_content().split())
+            for p in tree.xpath("//p|//h1|//h2|//li")
+        ]
+        useful = [p for p in paragraphs if len(p) >= 35]
+        body_text = "\n\n".join(useful)[:max_chars]
+        if not body_text:
+            body_text = " ".join(tree.text_content().split())[:max_chars]
+        origin, _ = _classify_domain(clean_url)
+        return {
+            "url": clean_url,
+            "title": title[:160],
+            "official": origin,
+            "excerpt": body_text,
+        }
+    except Exception:
+        return None
+
+
+def fetch_brasilapi_rates() -> list[dict[str, Any]]:
+    """Consulta taxas oficiais brasileiras (Selic, CDI, IPCA) na BrasilAPI."""
+    try:
+        with httpx.Client(timeout=5.0) as client:
+            resp = client.get("https://brasilapi.com.br/api/taxas/v1")
+            resp.raise_for_status()
+            data = resp.json()
+        return data if isinstance(data, list) else []
+    except Exception:
+        return []

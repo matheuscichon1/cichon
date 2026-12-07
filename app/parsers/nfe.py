@@ -81,6 +81,8 @@ def _parse_item(det: etree._Element, fallback_index: int) -> InvoiceItem:
         icms_rate=find_decimal(icms_detail, "pICMS"),
         icms_value=find_decimal(icms_detail, "vICMS", default=ZERO) or ZERO,
         icms_st_value=find_decimal(icms_detail, "vICMSST", default=ZERO) or ZERO,
+        icms_st_bc=find_decimal(icms_detail, "vBCST", default=ZERO) or ZERO,
+        icms_st_rate=find_decimal(icms_detail, "pICMSST"),
         icms_deson_value=find_decimal(icms_detail, "vICMSDeson", default=ZERO) or ZERO,
         ipi_cst=find_text(ipi_container, "CST"),
         ipi_value=find_decimal(ipi_container, "vIPI", default=ZERO) or ZERO,
@@ -111,6 +113,8 @@ def _parse_totals(icms_tot: etree._Element | None) -> TaxTotals:
         v_outro=find_decimal(icms_tot, "vOutro", default=ZERO) or ZERO,
         v_nf=find_decimal(icms_tot, "vNF", default=ZERO) or ZERO,
         v_tot_trib=find_decimal(icms_tot, "vTotTrib", default=ZERO) or ZERO,
+        v_fcpst=find_decimal(icms_tot, "vFCPST", default=ZERO) or ZERO,
+        v_ipi_devol=find_decimal(icms_tot, "vIPIDev", "vIPIDevol", default=ZERO) or ZERO,
     )
 
 

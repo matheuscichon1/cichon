@@ -22,6 +22,8 @@ def assimilate_erp_nfe_json(payload: dict[str, Any], filename: str = "nota.json"
     uf_dest = str(payload.get("uf_destinatario") or "").strip().upper()
     items = payload.get("items") or []
     issues: list[ValidationIssue] = []
+    issue_date = str(payload.get("data_emissao") or payload.get("issue_date") or "")
+    is_2026_transition = not issue_date or issue_date.startswith("2026")
 
     interstate = bool(uf_emit and uf_dest and uf_emit != uf_dest)
     uf_dest_rule = get_uf_tax_rule(uf_dest) if uf_dest else None
@@ -105,7 +107,7 @@ def assimilate_erp_nfe_json(payload: dict[str, Any], filename: str = "nota.json"
         cbs_aliq = _to_decimal(item.get("cbs_aliquota"))
         ibs_uf_aliq = _to_decimal(item.get("ibs_uf_aliquota"))
         ibs_cst = str(item.get("ibs_cbs_situacao_tributaria") or "").strip()
-        if not ibs_cst:
+        if not ibs_cst and is_2026_transition:
             issues.append(
                 ValidationIssue(
                     code="REFORMA_IBSCBS_AUSENTE",
@@ -116,7 +118,7 @@ def assimilate_erp_nfe_json(payload: dict[str, Any], filename: str = "nota.json"
                     suggestion="Para 2026 (NT 2024.002/2025.001), informe CST IBS/CBS, cClassTrib, CBS 0,9% e IBS 0,1%.",
                 )
             )
-        elif cbs_aliq != Decimal("0.9000") and cbs_aliq != Decimal("0.9"):
+        elif is_2026_transition and cbs_aliq != Decimal("0.9000") and cbs_aliq != Decimal("0.9"):
             issues.append(
                 ValidationIssue(
                     code="REFORMA_CBS_ALIQUOTA",
@@ -129,7 +131,7 @@ def assimilate_erp_nfe_json(payload: dict[str, Any], filename: str = "nota.json"
                     actual=f"{cbs_aliq}%",
                 )
             )
-        elif ibs_uf_aliq is not None and ibs_uf_aliq != Decimal("0.1000") and ibs_uf_aliq != Decimal("0.1"):
+        elif is_2026_transition and ibs_uf_aliq is not None and ibs_uf_aliq != Decimal("0.1000") and ibs_uf_aliq != Decimal("0.1"):
             issues.append(
                 ValidationIssue(
                     code="REFORMA_IBS_ALIQUOTA",

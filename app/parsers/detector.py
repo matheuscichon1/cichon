@@ -34,8 +34,6 @@ def detect_document_type(root: etree._Element) -> DocumentType:
     if root_name in {"nfeProc", "NFe"} or find_descendant(root, "infNFe") is not None:
         ide = find_descendant(root, "ide")
         model = find_text(ide, "mod")
-        if model == "65":
-            return "desconhecido"
         return "nfe"
 
     if (

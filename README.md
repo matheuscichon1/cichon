@@ -57,3 +57,23 @@ fluxo localmente.
 ```bash
 uv run pytest
 ```
+
+## Referências fiscais locais e importação de legislação
+
+O projeto mantém regras federais de referência separadas dos dados que dependem de norma estadual ou municipal:
+
+- `app/data/icms_reference.json`: regras interestaduais gerais (Resoluções do Senado nº 22/1989 e nº 13/2012) e registros estaduais explicitamente pendentes;
+- `app/data/mva_reference.json`: registros MVA vazios até a importação de Convênio/Protocolo e norma estadual aplicáveis;
+- `app/data/iss_municipal_reference.json`: faixa federal do ISS (2% a 5%, LC nº 116/2003, art. 8º-A), sem presumir alíquota municipal ou retenção;
+- `app/data/*_template.csv`: cabeçalhos canônicos dos arquivos de entrada. O catálogo de serviços disponível é parcial; consulte a cobertura informada pela API.
+
+Importe um arquivo CSV, JSON (`[...registros...]` ou `{"records":[...]}`) ou XML simples com elementos de registro repetidos. Use os modelos em `app/data` como esquema. Exemplo:
+
+```bash
+uv run python scripts/import_fiscal_tables.py --dataset mva --input mva_oficial.csv --dry-run
+uv run python scripts/import_fiscal_tables.py --dataset mva --input mva_oficial.csv
+uv run python scripts/import_fiscal_tables.py --dataset iss --input iss_municipal.csv
+uv run python scripts/import_fiscal_tables.py --dataset icms-uf --input icms_uf.csv
+```
+
+O importador exige fonte legal, valida códigos, percentuais e vigência, usa `Decimal`, rejeita chaves duplicadas no lote e grava o JSON atomicamente. Reimportar a mesma chave e vigência é idempotente. Como a origem não é consultada/assinada pelo importador, os dados ficam como `importado_pendente_conferencia` até revisão humana. As referências estão disponíveis, com autenticação, em `/api/fiscal-reference/icms`, `/api/fiscal-reference/mva` e `/api/fiscal-reference/iss`.

@@ -104,7 +104,7 @@ def _validate_nfe_structure(root: etree._Element, invoice: ParsedInvoice) -> lis
         ("emit", "Dados do emitente (<emit>)"),
         ("total", "Totalizadores (<total>)"),
     ]
-    if invoice.document_type == "nfe":
+    if invoice.document_type == "nfe" and invoice.model != "65":
         required_children.append(("dest", "Dados do destinatário (<dest>)"))
 
     for tag, label in required_children:

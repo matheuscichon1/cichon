@@ -60,6 +60,8 @@ class InvoiceItem(BaseModel):
     icms_rate: Decimal | None = None
     icms_value: Decimal = Decimal("0.00")
     icms_st_value: Decimal = Decimal("0.00")
+    icms_st_bc: Decimal = Decimal("0.00")
+    icms_st_rate: Decimal | None = None
     icms_deson_value: Decimal = Decimal("0.00")
     ipi_cst: str | None = None
     ipi_value: Decimal = Decimal("0.00")
@@ -113,6 +115,8 @@ class TaxTotals(BaseModel):
     v_outro: Decimal = Decimal("0.00")
     v_nf: Decimal = Decimal("0.00")
     v_tot_trib: Decimal = Decimal("0.00")
+    v_fcpst: Decimal = Decimal("0.00")
+    v_ipi_devol: Decimal = Decimal("0.00")
 
 
 class ParsedInvoice(BaseModel):

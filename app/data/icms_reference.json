@@ -1,0 +1,63 @@
+{
+  "schema_version": 1,
+  "federal_interstate_rules": [
+    {
+      "id": "senate-22-1989-7-percent-regions",
+      "origin_states": ["RS", "SC", "PR", "SP", "RJ", "MG"],
+      "destination_regions": ["N", "NE", "CO", "ES"],
+      "rate_pct": "7.00",
+      "effective_from": "1989-05-01",
+      "source": "Resolução do Senado Federal nº 22/1989, art. 1º",
+      "status": "regra_federal"
+    },
+    {
+      "id": "senate-22-1989-12-percent-general",
+      "origin_states": [],
+      "destination_regions": [],
+      "rate_pct": "12.00",
+      "effective_from": "1989-05-01",
+      "source": "Resolução do Senado Federal nº 22/1989, art. 1º",
+      "status": "regra_federal",
+      "condition": "Demais operações e origens/destinos não abrangidos pela regra de 7%."
+    },
+    {
+      "id": "senate-13-2012-4-percent-imported-goods",
+      "origin_states": [],
+      "destination_regions": [],
+      "rate_pct": "4.00",
+      "effective_from": "2013-01-01",
+      "source": "Resolução do Senado Federal nº 13/2012, art. 1º",
+      "status": "regra_federal",
+      "condition": "Bens e mercadorias importados abrangidos pela resolução; verificar as exceções legais e o conteúdo de importação."
+    }
+  ],
+  "uf_rates": [
+    {"uf": "AC", "internal_rate_pct": null, "fcp_rate_pct": null, "effective_from": null, "effective_to": null, "source": null, "status": "pendente_legislacao_local"},
+    {"uf": "AL", "internal_rate_pct": null, "fcp_rate_pct": null, "effective_from": null, "effective_to": null, "source": null, "status": "pendente_legislacao_local"},
+    {"uf": "AP", "internal_rate_pct": null, "fcp_rate_pct": null, "effective_from": null, "effective_to": null, "source": null, "status": "pendente_legislacao_local"},
+    {"uf": "AM", "internal_rate_pct": null, "fcp_rate_pct": null, "effective_from": null, "effective_to": null, "source": null, "status": "pendente_legislacao_local"},
+    {"uf": "BA", "internal_rate_pct": null, "fcp_rate_pct": null, "effective_from": null, "effective_to": null, "source": null, "status": "pendente_legislacao_local"},
+    {"uf": "CE", "internal_rate_pct": null, "fcp_rate_pct": null, "effective_from": null, "effective_to": null, "source": null, "status": "pendente_legislacao_local"},
+    {"uf": "DF", "internal_rate_pct": null, "fcp_rate_pct": null, "effective_from": null, "effective_to": null, "source": null, "status": "pendente_legislacao_local"},
+    {"uf": "ES", "internal_rate_pct": null, "fcp_rate_pct": null, "effective_from": null, "effective_to": null, "source": null, "status": "pendente_legislacao_local"},
+    {"uf": "GO", "internal_rate_pct": null, "fcp_rate_pct": null, "effective_from": null, "effective_to": null, "source": null, "status": "pendente_legislacao_local"},
+    {"uf": "MA", "internal_rate_pct": null, "fcp_rate_pct": null, "effective_from": null, "effective_to": null, "source": null, "status": "pendente_legislacao_local"},
+    {"uf": "MT", "internal_rate_pct": null, "fcp_rate_pct": null, "effective_from": null, "effective_to": null, "source": null, "status": "pendente_legislacao_local"},
+    {"uf": "MS", "internal_rate_pct": null, "fcp_rate_pct": null, "effective_from": null, "effective_to": null, "source": null, "status": "pendente_legislacao_local"},
+    {"uf": "MG", "internal_rate_pct": null, "fcp_rate_pct": null, "effective_from": null, "effective_to": null, "source": null, "status": "pendente_legislacao_local"},
+    {"uf": "PA", "internal_rate_pct": null, "fcp_rate_pct": null, "effective_from": null, "effective_to": null, "source": null, "status": "pendente_legislacao_local"},
+    {"uf": "PB", "internal_rate_pct": null, "fcp_rate_pct": null, "effective_from": null, "effective_to": null, "source": null, "status": "pendente_legislacao_local"},
+    {"uf": "PR", "internal_rate_pct": null, "fcp_rate_pct": null, "effective_from": null, "effective_to": null, "source": null, "status": "pendente_legislacao_local"},
+    {"uf": "PE", "internal_rate_pct": null, "fcp_rate_pct": null, "effective_from": null, "effective_to": null, "source": null, "status": "pendente_legislacao_local"},
+    {"uf": "PI", "internal_rate_pct": null, "fcp_rate_pct": null, "effective_from": null, "effective_to": null, "source": null, "status": "pendente_legislacao_local"},
+    {"uf": "RJ", "internal_rate_pct": null, "fcp_rate_pct": null, "effective_from": null, "effective_to": null, "source": null, "status": "pendente_legislacao_local"},
+    {"uf": "RN", "internal_rate_pct": null, "fcp_rate_pct": null, "effective_from": null, "effective_to": null, "source": null, "status": "pendente_legislacao_local"},
+    {"uf": "RS", "internal_rate_pct": null, "fcp_rate_pct": null, "effective_from": null, "effective_to": null, "source": null, "status": "pendente_legislacao_local"},
+    {"uf": "RO", "internal_rate_pct": null, "fcp_rate_pct": null, "effective_from": null, "effective_to": null, "source": null, "status": "pendente_legislacao_local"},
+    {"uf": "RR", "internal_rate_pct": null, "fcp_rate_pct": null, "effective_from": null, "effective_to": null, "source": null, "status": "pendente_legislacao_local"},
+    {"uf": "SC", "internal_rate_pct": null, "fcp_rate_pct": null, "effective_from": null, "effective_to": null, "source": null, "status": "pendente_legislacao_local"},
+    {"uf": "SP", "internal_rate_pct": null, "fcp_rate_pct": null, "effective_from": null, "effective_to": null, "source": null, "status": "pendente_legislacao_local"},
+    {"uf": "SE", "internal_rate_pct": null, "fcp_rate_pct": null, "effective_from": null, "effective_to": null, "source": null, "status": "pendente_legislacao_local"},
+    {"uf": "TO", "internal_rate_pct": null, "fcp_rate_pct": null, "effective_from": null, "effective_to": null, "source": null, "status": "pendente_legislacao_local"}
+  ]
+}

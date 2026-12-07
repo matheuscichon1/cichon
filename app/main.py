@@ -6,19 +6,23 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from fastapi import FastAPI, Request
-from fastapi.responses import FileResponse, RedirectResponse
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ValidationError
 
 from app.auth import db as auth_db
 from app.auth.routes import router as auth_router
+from app.agent.store import init_chat_db
 from app.dependencies import get_optional_user_id
 from app.routers.ai import router as ai_router
+from app.routers.cavok_dictionary import router as cavok_dictionary_router
+from app.routers.chat import router as chat_router
 from app.routers.dashboard import router as dashboard_router
 from app.routers.enterprise import router as enterprise_router
 from app.routers.fiscal_tables import router as fiscal_tables_router
 from app.routers.review import router as review_router
+from app.routers.settings import router as settings_router
 from app.scrapers.faq_scraper import run_faq_scraper
 from app.scrapers.sefaz_scraper import run_sefaz_scraper
 from app.storage import init_app_db
@@ -54,14 +58,28 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(
-    title="Revisor Automático de Notas Fiscais",
-    description="API e interface Web para revisão estrutural, fiscal e matemática de XMLs de NF-e, NFC-e e NFS-e.",
-    version="0.2.0",
+    title="KMM Sys • Assistente Fiscal Chat-First",
+    description="API e interface Chat-First com Function Calling determinístico para operação fiscal (NF-e, NFC-e, NFS-e).",
+    version="0.3.0",
     lifespan=lifespan,
 )
 
+
+@app.exception_handler(HTTPException)
+async def friendly_http_exception_handler(_request: Request, exc: HTTPException) -> JSONResponse:
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={
+            "detail": exc.detail,
+            "friendly_title": "Não foi possível concluir a operação",
+            "suggestion": "Verifique os dados enviados ou pergunte ao Assistente Fiscal no chat.",
+            "status_code": exc.status_code,
+        },
+    )
+
 auth_db.init_db()
 init_app_db()
+init_chat_db()
 run_sefaz_scraper(include_live=False)
 run_faq_scraper()
 
@@ -71,11 +89,14 @@ elif STATIC_DIR.exists():
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 app.include_router(auth_router)
+app.include_router(chat_router)
+app.include_router(settings_router)
 app.include_router(review_router)
 app.include_router(dashboard_router)
 app.include_router(enterprise_router)
 app.include_router(ai_router)
 app.include_router(fiscal_tables_router)
+app.include_router(cavok_dictionary_router)
 
 
 def _spa_or_legacy(legacy_file: str) -> FileResponse:

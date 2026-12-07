@@ -31,138 +31,78 @@ loadCurrentUser();
 const dropZone = document.getElementById("drop-zone");
 const xmlInput = document.getElementById("xml-input");
 const xsdInput = document.getElementById("xsd-input");
-const jsonImportInput = document.getElementById("json-import-input");
-const importJsonBtn = document.getElementById("import-json-btn");
 const selectedFilesEl = document.getElementById("selected-files");
 const reviewBtn = document.getElementById("review-btn");
 const clearBtn = document.getElementById("clear-btn");
 const errorBanner = document.getElementById("error-banner");
 const resultsSection = document.getElementById("results-section");
 const reportsContainer = document.getElementById("reports-container");
-const dbStatusBadge = document.getElementById("db-status-badge");
-
-const errorLookupForm = document.getElementById("error-lookup-form");
-const errorCodeInput = document.getElementById("error-code-input");
-const errorLookupResult = document.getElementById("error-lookup-result");
-
-const ufSelect = document.getElementById("uf-select");
-const ufResult = document.getElementById("uf-result");
 
 let selectedFiles = [];
-let currentBatch = null;
+let lastBatchReport = null;
 let currentFilter = "todos";
 
-async function loadDbStatus() {
-  try {
-    const res = await fetch("/api/db/status");
-    if (!res.ok) return;
-    const data = await res.json();
-    if (data.supabase_configured) {
-      dbStatusBadge.textContent = "Supabase conectado";
-      dbStatusBadge.classList.add("connected");
-    } else {
-      dbStatusBadge.textContent = "Modo local";
-    }
-  } catch {
-    // mantém estado padrão
-  }
+const STATUS_LABELS = {
+  aprovada: "Aprovada",
+  aprovada_com_alertas: "Aprovada com alertas",
+  reprovada: "Reprovada",
+};
+
+const SEVERITY_LABELS = {
+  critico: "Crítico",
+  alerta: "Alerta",
+  info: "Info",
+};
+
+function escapeHtml(value) {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
 }
 
-async function loadUfOptions() {
-  try {
-    const res = await fetch("/api/legislation");
-    if (!res.ok) return;
-    const rules = await res.json();
-    rules.forEach((rule) => {
-      const opt = document.createElement("option");
-      opt.value = rule.uf;
-      opt.textContent = `${rule.uf} — ${rule.state_name} (ICMS ${rule.icms_internal_rate})`;
-      ufSelect.appendChild(opt);
-    });
-  } catch {
-    // ignora falha silenciosa
-  }
-}
-
-async function showUfLegislation(uf) {
-  if (!uf) {
-    ufResult.classList.add("hidden");
-    return;
-  }
-  ufSelect.value = uf;
-  try {
-    const res = await fetch(`/api/legislation/${encodeURIComponent(uf)}`);
-    const data = await res.json();
-    ufResult.classList.remove("hidden", "not-found");
-    if (!res.ok) {
-      ufResult.classList.add("not-found");
-      ufResult.innerHTML = `<p>${data.detail || "Estado não encontrado."}</p>`;
-      return;
-    }
-    ufResult.innerHTML = `
-      <h3>${data.state_name} (${data.uf}) • ICMS interno: ${data.icms_internal_rate}</h3>
-      <p><strong>Para você entender:</strong> ${data.client_explanation}</p>
-      <p><strong>Interestadual:</strong> ${data.icms_interstate}</p>
-      <p><strong>DIFAL:</strong> ${data.difal_note}</p>
-      <p><a href="${data.official_portal}" target="_blank" rel="noopener">Portal oficial da SEFAZ-${data.uf}</a></p>
-    `;
-  } catch {
-    ufResult.classList.remove("hidden");
-    ufResult.classList.add("not-found");
-    ufResult.innerHTML = "<p>Erro ao consultar legislação estadual.</p>";
-  }
-}
-
-ufSelect.addEventListener("change", () => showUfLegislation(ufSelect.value));
-document.querySelectorAll(".uf-chip").forEach((chip) => {
-  chip.addEventListener("click", () => showUfLegislation(chip.dataset.uf));
-});
-
-function showError(payloadOrMessage) {
-  if (typeof payloadOrMessage === "string") {
-    errorBanner.innerHTML = `<strong>Atenção</strong><span>${payloadOrMessage}</span>`;
-  } else {
-    const title = payloadOrMessage.friendly_title || "Não foi possível concluir";
-    const detail = payloadOrMessage.detail || "Erro inesperado.";
-    const suggestion = payloadOrMessage.suggestion
-      ? `<div><small>${payloadOrMessage.suggestion}</small></div>`
-      : "";
-    errorBanner.innerHTML = `<strong>${title}</strong><span>${detail}</span>${suggestion}`;
-  }
+function showError(message) {
+  errorBanner.textContent = message;
   errorBanner.classList.remove("hidden");
 }
 
-function hideError() {
+function clearError() {
+  errorBanner.textContent = "";
   errorBanner.classList.add("hidden");
-  errorBanner.innerHTML = "";
 }
 
 function renderSelectedFiles() {
   selectedFilesEl.innerHTML = "";
-  selectedFiles.forEach((file) => {
-    const pill = document.createElement("span");
-    pill.className = "file-pill";
-    pill.textContent = file.name;
-    selectedFilesEl.appendChild(pill);
-  });
+  for (const file of selectedFiles) {
+    const chip = document.createElement("span");
+    chip.className = "file-chip";
+    chip.textContent = file.name;
+    selectedFilesEl.appendChild(chip);
+  }
   reviewBtn.disabled = selectedFiles.length === 0;
 }
 
-function setFiles(fileList) {
+function setSelectedFiles(fileList) {
   selectedFiles = Array.from(fileList || []);
   renderSelectedFiles();
 }
 
 dropZone.addEventListener("click", () => xmlInput.click());
-dropZone.addEventListener("keydown", (e) => {
-  if (e.key === "Enter" || e.key === " ") {
-    e.preventDefault();
+dropZone.addEventListener("keydown", (event) => {
+  if (event.key === "Enter" || event.key === " ") {
+    event.preventDefault();
     xmlInput.click();
   }
 });
 
-dropZone.addEventListener("dragover", (e) => {
-  e.preventDefault();
+xmlInput.addEventListener("change", (event) => {
+  setSelectedFiles(event.target.files);
+});
+
+dropZone.addEventListener("dragover", (event) => {
+  event.preventDefault();
   dropZone.classList.add("dragover");
 });
 
@@ -170,23 +110,23 @@ dropZone.addEventListener("dragleave", () => {
   dropZone.classList.remove("dragover");
 });
 
-dropZone.addEventListener("drop", (e) => {
-  e.preventDefault();
+dropZone.addEventListener("drop", (event) => {
+  event.preventDefault();
   dropZone.classList.remove("dragover");
-  setFiles(e.dataTransfer.files);
+  if (event.dataTransfer?.files?.length) {
+    setSelectedFiles(event.dataTransfer.files);
+  }
 });
-
-xmlInput.addEventListener("change", (e) => setFiles(e.target.files));
 
 clearBtn.addEventListener("click", () => {
   selectedFiles = [];
   xmlInput.value = "";
   xsdInput.value = "";
-  jsonImportInput.value = "";
+  lastBatchReport = null;
   renderSelectedFiles();
-  hideError();
+  clearError();
   resultsSection.classList.add("hidden");
-  currentBatch = null;
+  reportsContainer.innerHTML = "";
 });
 
 async function submitReview() {
@@ -223,6 +163,10 @@ async function submitReview() {
     reviewBtn.disabled = selectedFiles.length === 0;
     reviewBtn.textContent = "Revisar XMLs";
   }
+}
+
+async function runSample(sampleId) {
+  clearError();
   try {
     const response = await fetch(`/api/review/sample/${encodeURIComponent(sampleId)}`, {
       method: "POST",
@@ -232,360 +176,164 @@ async function submitReview() {
       const payload = await response.json().catch(() => ({}));
       throw new Error(payload.detail || `Erro HTTP ${response.status}`);
     }
-    renderBatch(data);
-  } catch {
-    showError("Erro de conexão ao enviar os arquivos.");
-  }
-});
-
-importJsonBtn.addEventListener("click", () => jsonImportInput.click());
-
-jsonImportInput.addEventListener("change", async (e) => {
-  const file = e.target.files && e.target.files[0];
-  if (!file) return;
-  hideError();
-  const formData = new FormData();
-  formData.append("file", file);
-  try {
-    const res = await fetch("/api/import/json", { method: "POST", body: formData });
-    const data = await res.json();
-    if (!res.ok) {
-      showError(data);
-      return;
-    }
-    renderBatch(data);
-  } catch {
-    showError("Erro de conexão ao importar o JSON.");
-  }
-});
-
-document.querySelectorAll(".btn-sample").forEach((btn) => {
-  btn.addEventListener("click", async () => {
-    hideError();
-    const sampleId = btn.dataset.sample;
-    try {
-      const res = await fetch(`/api/review/sample/${sampleId}`, { method: "POST" });
-      const data = await res.json();
-      if (!res.ok) {
-        showError(data);
-        return;
-      }
-      renderBatch(data);
-    } catch {
-      showError("Erro de conexão ao carregar exemplo.");
-    }
-  });
-});
-
-async function lookupErrorCode(code) {
-  const trimmed = (code || "").trim();
-  if (!trimmed) return;
-  errorCodeInput.value = trimmed;
-  try {
-    const res = await fetch(`/api/errors/${encodeURIComponent(trimmed)}`);
-    const data = await res.json();
-    errorLookupResult.classList.remove("hidden", "not-found");
-    if (!res.ok) {
-      errorLookupResult.classList.add("not-found");
-      errorLookupResult.innerHTML = `<p>${data.detail || "Código não encontrado."}</p>`;
-      return;
-    }
-    errorLookupResult.innerHTML = `
-      <h3>${data.code} — ${data.title}</h3>
-      <p><strong>O que significa:</strong> ${data.description}</p>
-      <p><strong>Como resolver:</strong> ${data.how_to_fix}</p>
-    `;
-  } catch {
-    errorLookupResult.classList.remove("hidden");
-    errorLookupResult.classList.add("not-found");
-    errorLookupResult.innerHTML = "<p>Erro ao consultar o código.</p>";
+    lastBatchReport = await response.json();
+    renderBatchReport(lastBatchReport);
+  } catch (err) {
+    showError(`Falha ao executar exemplo: ${err.message}`);
   }
 }
 
-errorLookupForm.addEventListener("submit", (e) => {
-  e.preventDefault();
-  lookupErrorCode(errorCodeInput.value);
-});
+reviewBtn.addEventListener("click", submitReview);
 
-document.querySelectorAll(".chip-btn").forEach((chip) => {
-  chip.addEventListener("click", () => lookupErrorCode(chip.dataset.code));
+document.querySelectorAll(".btn-sample").forEach((btn) => {
+  btn.addEventListener("click", () => runSample(btn.dataset.sample));
 });
 
 document.querySelectorAll(".filter-btn").forEach((btn) => {
   btn.addEventListener("click", () => {
+    currentFilter = btn.dataset.filter;
     document.querySelectorAll(".filter-btn").forEach((b) => b.classList.remove("active"));
     btn.classList.add("active");
-    currentFilter = btn.dataset.filter;
-    if (currentBatch) renderReports(currentBatch.reports);
+    if (lastBatchReport) {
+      renderBatchReport(lastBatchReport);
+    }
   });
 });
 
-function renderBatch(batch) {
-  currentBatch = batch;
+function renderBatchReport(batch) {
+  resultsSection.classList.remove("hidden");
   document.getElementById("kpi-total").textContent = batch.total_files;
   document.getElementById("kpi-approved").textContent = batch.approved_count;
   document.getElementById("kpi-warning").textContent = batch.warning_count;
   document.getElementById("kpi-rejected").textContent = batch.rejected_count;
   document.getElementById("kpi-issues").textContent = batch.total_issues;
-  resultsSection.classList.remove("hidden");
-  renderReports(batch.reports);
+
+  reportsContainer.innerHTML = batch.reports.map(renderSingleReport).join("");
 }
 
-function renderReports(reports) {
-  reportsContainer.innerHTML = "";
-  reports.forEach((report) => {
-    const issues = currentFilter === "todos"
-      ? report.issues
-      : report.issues.filter((i) => i.severity === currentFilter);
+function renderSingleReport(report) {
+  const s = report.summary || {};
+  const filteredIssues = report.issues.filter(
+    (issue) => currentFilter === "todos" || issue.severity === currentFilter
+  );
 
-    const card = document.createElement("article");
-    card.className = "report-card";
-    const statusLabel = {
-      aprovada: "Aprovada",
-      aprovada_com_alertas: "Aprovada com alertas",
-      reprovada: "Reprovada",
-    }[report.status] || report.status;
-
-    const docLabel = report.document_type === "nfse_nacional"
-      ? "NFS-e Nacional"
-      : report.document_type.toUpperCase();
-
-    card.innerHTML = `
-      <div class="report-header">
-        <strong>${report.filename} (${docLabel})</strong>
-        <span class="status-badge status-${report.status}">${statusLabel}</span>
-      </div>
-      <div class="summary-grid">
-        <div><strong>Número:</strong> ${report.summary.number || "-"}</div>
-        <div><strong>Emitente:</strong> ${report.summary.emitter_name || report.summary.emitter_document || "-"}</div>
-        <div><strong>Valor total:</strong> ${report.summary.total_value || "-"}</div>
-        <div><strong>Ocorrências:</strong> ${issues.length}</div>
-      </div>
-      <div class="issue-list">
-        ${issues.length === 0 ? "<p>Nenhuma ocorrência para este filtro.</p>" : issues.map((issue) => `
-          <div class="issue-item ${issue.severity}">
-            <div class="issue-meta">${issue.code} • ${issue.severity.toUpperCase()} • ${issue.location}</div>
-            <div>${issue.message}</div>
-            ${issue.suggestion ? `<div><strong>Como corrigir:</strong> ${issue.suggestion}</div>` : ""}
+  const issuesHtml =
+    filteredIssues.length === 0
+      ? `<div class="empty-issues">${
+          report.issues.length === 0
+            ? "Nenhuma inconsistência encontrada neste XML."
+            : "Nenhuma ocorrência para o filtro selecionado."
+        }</div>`
+      : filteredIssues
+          .map(
+            (issue) => `
+          <div class="issue-card issue-${escapeHtml(issue.severity)}">
+            <div class="issue-meta">
+              <span class="sev-pill sev-${escapeHtml(issue.severity)}">${escapeHtml(
+                SEVERITY_LABELS[issue.severity] || issue.severity
+              )}</span>
+              <span class="issue-code">${escapeHtml(issue.code)}</span>
+              <span class="issue-loc">${escapeHtml(issue.location)}</span>
+            </div>
+            <p class="issue-msg">${escapeHtml(issue.message)}</p>
+            ${
+              issue.expected || issue.actual
+                ? `<div class="issue-diff">
+                    ${issue.expected ? `<strong>Esperado:</strong> ${escapeHtml(issue.expected)} ` : ""}
+                    ${issue.actual ? `<strong>Encontrado:</strong> ${escapeHtml(issue.actual)}` : ""}
+                  </div>`
+                : ""
+            }
+            ${
+              issue.suggestion
+                ? `<div class="issue-suggestion"><strong>Sugestão:</strong> ${escapeHtml(issue.suggestion)}</div>`
+                : ""
+            }
           </div>
-        `).join("")}
+        `
+          )
+          .join("");
+
+  return `
+    <article class="report-card">
+      <div class="report-header">
+        <div class="report-title-wrap">
+          <div class="report-title">
+            <span>${escapeHtml(report.filename)}</span>
+            <span class="doc-tag">${escapeHtml(report.document_type)}</span>
+          </div>
+          <small style="color: var(--muted);">
+            Críticos: ${report.counts.critico} · Alertas: ${report.counts.alerta} · Info: ${report.counts.info}
+          </small>
+        </div>
+        <span class="status-badge status-${escapeHtml(report.status)}">
+          ${escapeHtml(STATUS_LABELS[report.status] || report.status)}
+        </span>
       </div>
-    `;
-    reportsContainer.appendChild(card);
-  });
+
+      <div class="summary-grid">
+        <div class="summary-item"><span>Número / Série</span><strong>${escapeHtml(s.number || "—")}${s.series ? ` / ${escapeHtml(s.series)}` : ""}</strong></div>
+        <div class="summary-item"><span>Emitente / Prestador</span><strong>${escapeHtml(s.emitter_name || "—")}${s.emitter_document ? ` (${escapeHtml(s.emitter_document)})` : ""}</strong></div>
+        <div class="summary-item"><span>Destinatário / Tomador</span><strong>${escapeHtml(s.recipient_name || "—")}${s.recipient_document ? ` (${escapeHtml(s.recipient_document)})` : ""}</strong></div>
+        <div class="summary-item"><span>Itens</span><strong>${escapeHtml(s.items_count ?? 0)}</strong></div>
+        <div class="summary-item"><span>Valor Total</span><strong>R$ ${escapeHtml(s.total_value || "0.00")}</strong></div>
+        <div class="summary-item"><span>Chave / Código</span><strong>${escapeHtml(s.access_key || "—")}</strong></div>
+      </div>
+
+      <div class="issues-list">
+        ${issuesHtml}
+      </div>
+    </article>
+  `;
+}
+
+function downloadBlob(content, filename, mimeType) {
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  link.click();
+  URL.revokeObjectURL(url);
 }
 
 document.getElementById("export-json-btn").addEventListener("click", () => {
-  if (!currentBatch) return;
-  const blob = new Blob([JSON.stringify(currentBatch, null, 2)], { type: "application/json" });
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob);
-  a.download = "relatorio-notas.json";
-  a.click();
+  if (!lastBatchReport) return;
+  downloadBlob(
+    JSON.stringify(lastBatchReport, null, 2),
+    "relatorio-revisao-nf.json",
+    "application/json"
+  );
 });
 
 document.getElementById("export-csv-btn").addEventListener("click", () => {
-  if (!currentBatch) return;
-  const rows = [["arquivo", "tipo", "status", "codigo", "severidade", "mensagem"]];
-  currentBatch.reports.forEach((r) => {
-    if (r.issues.length === 0) {
-      rows.push([r.filename, r.document_type, r.status, "", "", "Sem ocorrências"]);
-    } else {
-      r.issues.forEach((i) => {
-        rows.push([r.filename, r.document_type, r.status, i.code, i.severity, i.message.replaceAll('"', '""')]);
-      });
+  if (!lastBatchReport) return;
+  const rows = [["arquivo", "tipo", "status", "severidade", "categoria", "codigo", "localizacao", "mensagem", "esperado", "encontrado", "sugestao"]];
+  for (const report of lastBatchReport.reports) {
+    if (report.issues.length === 0) {
+      rows.push([report.filename, report.document_type, report.status, "ok", "", "", "", "Sem inconsistências", "", "", ""]);
+      continue;
     }
-  });
-  const csv = rows.map((row) => row.map((cell) => `"${cell}"`).join(",")).join("\n");
-  const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob);
-  a.download = "relatorio-notas.csv";
-  a.click();
-});
-
-loadDbStatus();
-loadUfOptions();
-
-// Navegação lateral
-const pageTitle = document.getElementById("page-title");
-document.querySelectorAll(".nav-item").forEach((btn) => {
-  btn.addEventListener("click", () => {
-    document.querySelectorAll(".nav-item").forEach((b) => b.classList.remove("active"));
-    document.querySelectorAll(".panel").forEach((p) => p.classList.remove("active"));
-    btn.classList.add("active");
-    const target = document.getElementById(btn.dataset.panel);
-    if (target) target.classList.add("active");
-    pageTitle.textContent = btn.textContent;
-  });
-});
-
-// Modo AMOLED
-const themeBtn = document.getElementById("theme-toggle-btn");
-if (localStorage.getItem("kmmsys_theme") === "amoled") {
-  document.body.classList.add("amoled");
-  themeBtn.textContent = "Modo Claro";
-}
-themeBtn.addEventListener("click", () => {
-  const isAmoled = document.body.classList.toggle("amoled");
-  localStorage.setItem("kmmsys_theme", isAmoled ? "amoled" : "light");
-  themeBtn.textContent = isAmoled ? "Modo Claro" : "Modo AMOLED";
-});
-
-// Diários Oficiais
-async function searchGazettes(query = "") {
-  const res = await fetch(`/api/gazettes?q=${encodeURIComponent(query)}`);
-  const items = await res.json();
-  const container = document.getElementById("gazette-results");
-  container.innerHTML = items.length
-    ? items.map((g) => `
-        <div class="gazette-item">
-          <strong>${g.name}</strong> (${g.uf} • ${g.scope})
-          <p>${g.summary}</p>
-          <a href="${g.portal_url}" target="_blank" rel="noopener">Acessar Diário Oficial</a>
-        </div>
-      `).join("")
-    : "<p>Nenhum diário encontrado.</p>";
-}
-
-document.getElementById("gazette-form").addEventListener("submit", (e) => {
-  e.preventDefault();
-  searchGazettes(document.getElementById("gazette-query-input").value);
-});
-searchGazettes();
-
-// Reforma Tributária
-async function loadTaxReformNotes() {
-  const res = await fetch("/api/tax-reform");
-  if (!res.ok) return;
-  const notes = await res.json();
-  document.getElementById("tax-reform-list").innerHTML = notes.map((n) => `
-    <div class="gazette-item">
-      <strong>${n.code} — ${n.title}</strong> (${n.effective_period})
-      <p>${n.summary}</p>
-      <small><strong>Campos:</strong> ${n.required_fields.join(", ")}</small>
-    </div>
-  `).join("");
-}
-loadTaxReformNotes();
-
-// Login e envio automático de senha
-const authFeedback = document.getElementById("auth-feedback");
-document.getElementById("request-pass-form").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const email = document.getElementById("auth-email-input").value.trim();
-  const res = await fetch("/api/auth/request-password", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ email }),
-  });
-  const data = await res.json();
-  authFeedback.classList.remove("hidden", "not-found");
-  if (!res.ok) authFeedback.classList.add("not-found");
-  authFeedback.innerHTML = `<p>${data.message || data.detail}</p>`;
-});
-
-document.getElementById("login-form").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const email = document.getElementById("auth-email-input").value.trim();
-  const password = document.getElementById("auth-pass-input").value.trim();
-  const res = await fetch("/api/auth/login", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ email, password }),
-  });
-  const data = await res.json();
-  authFeedback.classList.remove("hidden", "not-found");
-  if (!res.ok) {
-    authFeedback.classList.add("not-found");
-    authFeedback.innerHTML = `<p>${data.detail || "Falha no login."}</p>`;
-    return;
-  }
-  authFeedback.innerHTML = `<p>${data.message}</p>`;
-  const badge = document.getElementById("user-session-badge");
-  badge.textContent = data.email;
-  badge.classList.remove("hidden");
-  badge.classList.add("connected");
-});
-
-document.getElementById("apply-json-fix-btn").addEventListener("click", async () => {
-  hideError();
-  const origRaw = document.getElementById("json-original-input").value.trim();
-  const modRaw = document.getElementById("json-modified-input").value.trim();
-  if (!origRaw || !modRaw) {
-    showError("Preencha o JSON Original e o JSON Corrigido para comparar.");
-    return;
-  }
-  let original, modified;
-  try {
-    original = JSON.parse(origRaw);
-    modified = JSON.parse(modRaw);
-  } catch {
-    showError("Um dos campos JSON não está em formato JSON válido.");
-    return;
-  }
-  try {
-    const res = await fetch("/api/json/apply-fix", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ original, modified }),
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      showError(data);
-      return;
+    for (const issue of report.issues) {
+      rows.push([
+        report.filename,
+        report.document_type,
+        report.status,
+        issue.severity,
+        issue.category,
+        issue.code,
+        issue.location,
+        issue.message,
+        issue.expected || "",
+        issue.actual || "",
+        issue.suggestion || "",
+      ]);
     }
-    const diffEl = document.getElementById("git-diff-output");
-    diffEl.classList.remove("hidden");
-    diffEl.innerHTML = data.diff_lines.length
-      ? data.diff_lines.map((line) => {
-          const cls = line.startsWith("+") ? "diff-add" : line.startsWith("-") ? "diff-del" : "diff-ctx";
-          return `<span class="${cls}">${line.replaceAll("<", "&lt;")}</span>`;
-        }).join("")
-      : '<span class="diff-ctx">Nenhuma diferença encontrada.</span>';
-
-    const msgBox = document.getElementById("accounting-msg-box");
-    msgBox.classList.remove("hidden");
-    msgBox.innerHTML = `
-      <h3>Mensagem de Validação para Contabilidade (${data.changed_fields_count} alteração(ões))</h3>
-      <p>${data.accounting_message}</p>
-    `;
-    renderBatch(data.review);
-  } catch {
-    showError("Erro de conexão ao enviar correção via API.");
   }
-});
-
-document.getElementById("chat-form").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const input = document.getElementById("chat-input");
-  const text = input.value.trim();
-  if (!text) return;
-  const messagesEl = document.getElementById("chat-messages");
-  const userBubble = document.createElement("div");
-  userBubble.className = "chat-bubble user";
-  userBubble.textContent = text;
-  messagesEl.appendChild(userBubble);
-  input.value = "";
-
-  try {
-    const res = await fetch("/api/assistant/chat", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ message: text }),
-    });
-    const data = await res.json();
-    const botBubble = document.createElement("div");
-    botBubble.className = "chat-bubble bot";
-    botBubble.textContent = data.reply || "Sem resposta.";
-    messagesEl.appendChild(botBubble);
-    messagesEl.scrollTop = messagesEl.scrollHeight;
-  } catch {
-    const botBubble = document.createElement("div");
-    botBubble.className = "chat-bubble bot";
-    botBubble.textContent = "Erro ao consultar o assistente.";
-    messagesEl.appendChild(botBubble);
-  }
+  const csv = rows
+    .map((cols) => cols.map((col) => `"${String(col).replace(/"/g, '""')}"`).join(";"))
+    .join("\n");
+  downloadBlob(csv, "relatorio-revisao-nf.csv", "text/csv;charset=utf-8");
 });
 
 

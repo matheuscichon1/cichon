@@ -5,114 +5,80 @@ export interface User {
   whatsapp?: string;
 }
 
-export interface Issue {
-  code: string;
-  severity: 'ERROR' | 'WARNING' | 'INFO';
-  category: string;
-  message: string;
-  field?: string | null;
-  location?: string | null;
-  expected?: string | null;
-  actual?: string | null;
-  suggestion?: string | null;
-}
-
-export interface DocumentReview {
-  filename: string;
-  doc_type: string;
-  status: 'APROVADA' | 'ALERTAS' | 'REJEITADA';
-  access_key?: string | null;
-  emitter?: string | null;
-  recipient?: string | null;
-  total_value?: number | null;
-  error_count: number;
-  warning_count: number;
-  info_count: number;
-  issues: Issue[];
-}
-
-export interface BatchReviewReport {
-  total_documents: number;
-  approved_count: number;
-  warning_count: number;
-  rejected_count: number;
-  documents: DocumentReview[];
-}
-
-export interface TechnicalNote {
-  id?: number;
-  title: string;
-  category: string;
-  published_at?: string;
+export interface ToolEvent {
+  tool: string;
+  status_label: string;
+  ok: boolean;
   summary: string;
-  url?: string;
 }
 
-export interface DashboardSummary {
-  total_batches?: number;
-  total_documents: number;
-  approved_count: number;
-  warning_count: number;
-  rejected_count: number;
-  recent_batches?: Array<{
-    id: number;
-    created_at: string;
-    total_documents: number;
-    approved_count: number;
-    warning_count: number;
-    rejected_count: number;
-  }>;
-  technical_notes_count?: number;
+export interface RichBlock {
+  type: 'kpi_grid' | 'table' | 'badges' | 'issue_list' | 'alert';
+  title?: string | null;
+  data: Record<string, unknown>;
 }
 
-export interface FaqItem {
-  id?: number;
-  category: string;
-  code?: string;
-  question: string;
-  answer: string;
-  source?: string;
+export interface ChatAttachment {
+  id: string;
+  filename: string;
+  content_type?: string;
+  size_bytes: number;
 }
 
-export interface AiAnswer {
-  answer: string;
-  matches: FaqItem[];
+export interface ChatMessage {
+  id: number;
+  role: 'user' | 'assistant';
+  content: string;
+  tool_events: ToolEvent[];
+  rich_blocks: RichBlock[];
+  followups: string[];
+  attachments: ChatAttachment[];
+  created_at: number;
 }
 
-export interface CfopItem {
-  code: string;
-  type: string;
-  description: string;
-  notes?: string;
+export interface ChatSession {
+  id: string;
+  title: string;
+  created_at: number;
+  updated_at: number;
+  message_count?: number;
 }
 
-export interface NcmItem {
-  code: string;
-  description: string;
-  source?: string;
+export interface ChatSessionDetail extends ChatSession {
+  messages: ChatMessage[];
 }
 
-export interface NcmResponse {
-  items: NcmItem[];
-  source?: string;
+export interface ChatResponse {
+  session_id: string;
+  session_title: string;
+  message_id: number;
+  reply: string;
+  tool_events: ToolEvent[];
+  rich_blocks: RichBlock[];
+  followups: string[];
+  model_used: string;
 }
 
-export interface ReformaItem {
-  cIndOp: string;
-  operacao: string;
-  local_operacao?: string;
-  cst: string;
-  cst_desc?: string;
-  cClassTrib: string;
-  cClassTrib_desc?: string;
-  base_legal?: string;
+export interface A1CertificateMeta {
+  configured: boolean;
+  filename?: string;
+  company_cnpj?: string;
+  subject_cn?: string;
+  issuer_cn?: string;
+  valid_until?: string;
+  uploaded_at?: number;
 }
 
-export interface NfseServiceItem {
-  code: string;
-  group: string;
-  description: string;
-  nbs?: string;
-  cIndOp?: string;
-  aliquota?: string;
+export interface CompanyItem {
+  id: number;
+  cnpj: string;
+  razao_social: string;
+  uf: string;
+  regime_tributario: string;
+  created_at: number;
+}
+
+export interface SettingsOverview {
+  certificate_a1: A1CertificateMeta;
+  companies: CompanyItem[];
 }

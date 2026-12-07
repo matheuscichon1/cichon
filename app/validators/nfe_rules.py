@@ -34,7 +34,7 @@ def validate_nfe(invoice: ParsedInvoice) -> list[ValidationIssue]:
             invoice.recipient,
             role="destinatário",
             location="infNFe/dest",
-            required=(invoice.document_type == "nfe"),
+            required=(invoice.document_type == "nfe" and invoice.model != "65"),
         )
     )
     for item in invoice.items:
@@ -260,6 +260,21 @@ def _validate_party(
             )
         )
 
+    if party.ie:
+        ie_digits = digits_only(party.ie)
+        if party.ie.upper() != "ISENTO" and (len(ie_digits) < 2 or len(ie_digits) > 14):
+            issues.append(
+                ValidationIssue(
+                    code=f"IE_{role.upper()}_FORMATO_INVALIDO",
+                    severity="alerta",
+                    category="identificacao",
+                    message=f"Inscrição Estadual do {role} parece inválida: '{party.ie}'.",
+                    location=f"{location}/IE",
+                    actual=party.ie,
+                    suggestion="Confira o número da Inscrição Estadual ou use 'ISENTO' quando aplicável.",
+                )
+            )
+
     return issues
 
 
@@ -301,6 +316,20 @@ def _validate_item(item: InvoiceItem, invoice: ParsedInvoice) -> list[Validation
                 message=f"Item {item.number} utiliza NCM genérico '00000000'.",
                 location=f"{loc}/prod/NCM",
                 suggestion="Verifique se há um NCM específico aplicável ao produto.",
+            )
+        )
+
+    # CEST
+    if item.cest and not re.fullmatch(r"\d{7}", item.cest):
+        issues.append(
+            ValidationIssue(
+                code="ITEM_CEST_FORMATO_INVALIDO",
+                severity="critico",
+                category="fiscal",
+                message=f"Item {item.number}: CEST '{item.cest}' inválido (esperado 7 dígitos numéricos).",
+                location=f"{loc}/prod/CEST",
+                expected="7 dígitos numéricos",
+                actual=item.cest,
             )
         )
 
@@ -395,6 +424,29 @@ def _validate_item(item: InvoiceItem, invoice: ParsedInvoice) -> list[Validation
                     expected=format_money(expected_icms),
                     actual=format_money(item.icms_value),
                     suggestion="Confira a base de cálculo, alíquota e eventual redução de base do ICMS.",
+                )
+            )
+
+    if (
+        item.icms_st_bc > ZERO
+        and item.icms_st_rate is not None
+        and item.icms_cst in {"10", "70", "90"}
+    ):
+        expected_st = quantize_money(item.icms_st_bc * (item.icms_st_rate / Decimal("100")))
+        if values_differ(item.icms_st_value, expected_st):
+            issues.append(
+                ValidationIssue(
+                    code="ITEM_CALC_ICMS_ST_DIVERGENTE",
+                    severity="critico",
+                    category="calculo",
+                    message=(
+                        f"Item {item.number}: vICMSST ({format_money(item.icms_st_value)}) diverge de "
+                        f"vBCST × pICMSST ({format_money(expected_st)})."
+                    ),
+                    location=f"{loc}/imposto/ICMS/vICMSST",
+                    expected=format_money(expected_st),
+                    actual=format_money(item.icms_st_value),
+                    suggestion="Confira MVA, ajuste, base de substituição tributária e alíquota de ST.",
                 )
             )
 
@@ -654,11 +706,13 @@ def _validate_totals(invoice: ParsedInvoice) -> list[ValidationIssue]:
         - totals.v_desc
         - totals.v_icms_deson
         + totals.v_st
+        + totals.v_fcpst
         + totals.v_frete
         + totals.v_seg
         + totals.v_outro
         + totals.v_ii
         + totals.v_ipi
+        + totals.v_ipi_devol
     )
     reported_vnf = quantize_money(totals.v_nf)
     if values_differ(reported_vnf, expected_vnf):
@@ -676,7 +730,7 @@ def _validate_totals(invoice: ParsedInvoice) -> list[ValidationIssue]:
                 actual=format_money(reported_vnf),
                 suggestion=(
                     "Confira a fórmula: vNF = vProd - vDesc - vICMSDeson + vST + "
-                    "vFrete + vSeg + vOutro + vII + vIPI."
+                    "vFCPST + vFrete + vSeg + vOutro + vII + vIPI + vIPIDevol."
                 ),
             )
         )

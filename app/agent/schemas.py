@@ -1,0 +1,57 @@
+"""Schemas Pydantic do Orquestrador de Chat e Rich UI Blocks."""
+
+from __future__ import annotations
+
+from typing import Any, Literal
+
+from pydantic import BaseModel, Field
+
+
+class RichBlock(BaseModel):
+    """Bloco visual estruturado retornado por tools para renderização rica no chat."""
+
+    type: Literal["kpi_grid", "table", "badges", "issue_list", "alert"]
+    title: str | None = None
+    data: dict[str, Any] = Field(default_factory=dict)
+
+
+class ToolEvent(BaseModel):
+    """Registro de execução determinística de uma tool durante o turno."""
+
+    tool: str
+    status_label: str
+    ok: bool = True
+    summary: str = ""
+
+
+class ChatAttachmentRef(BaseModel):
+    """Referência a um arquivo XML/ZIP previamente anexado na sessão."""
+
+    id: str
+    filename: str
+    size_bytes: int = 0
+
+
+class ChatRequest(BaseModel):
+    """Payload unificado para conversação com o Agente Fiscal."""
+
+    message: str = ""
+    session_id: str | None = None
+    attachment_ids: list[str] = Field(default_factory=list)
+
+
+class ChatResponse(BaseModel):
+    """Resposta completa do agente com texto Markdown, blocos ricos e continuações."""
+
+    session_id: str
+    session_title: str
+    message_id: int
+    reply: str
+    tool_events: list[ToolEvent] = Field(default_factory=list)
+    rich_blocks: list[RichBlock] = Field(default_factory=list)
+    followups: list[str] = Field(default_factory=list)
+    model_used: str = "deterministic"
+
+
+class SessionRenameRequest(BaseModel):
+    title: str

@@ -73,6 +73,8 @@ def _load_official_ncm_table() -> list[dict[str, str]]:
             desc = str(row.get("description", "")).strip()
             if not code or not desc:
                 continue
+            if not (len(code) == 8 and code.isdigit()):
+                continue
             loaded.append(
                 {
                     "code": code,
@@ -354,6 +356,13 @@ def _load_cclasstrib_csv() -> list[dict[str, str]]:
                     "cClassTrib_desc": (row.get("Descrição cClassTrib") or "").strip(),
                     "base_legal": (row.get("LC 214/25") or "").strip(),
                     "link": (row.get("Link") or "").strip(),
+                    "tipo_aliquota": (row.get("Tipo de Alíquota") or "").strip(),
+                    "pRedIBS": (row.get("pRedIBS") or "").strip(),
+                    "pRedCBS": (row.get("pRedCBS") or "").strip(),
+                    "dIniVig": (row.get("dIniVig") or "").strip(),
+                    "dFimVig": (row.get("dFimVig") or "").strip(),
+                    "data_atualizacao": (row.get("DataAtualização") or "").strip(),
+                    "anexo": (row.get("ANEXO") or "").strip(),
                 }
             )
     return rows
@@ -368,9 +377,11 @@ def search_reforma(query: str = "", cst: str = "") -> list[dict[str, str]]:
     c = cst.strip().lower()
     seen: set[tuple[str, str]] = set()
     results = []
-    for item in [*REFORMA_TABLE, *_EXTRA_REFORMA]:
+    # The official CSV is the enriched, current source of truth. It supersedes
+    # the compact cIndOp entries for each (CST, cClassTrib) pair.
+    for item in [*_EXTRA_REFORMA, *REFORMA_TABLE]:
         key = (item.get("cst", ""), item.get("cClassTrib", ""))
-        if key in seen and item.get("cIndOp") == "-":
+        if key in seen:
             continue
         seen.add(key)
         if c and c != "all" and item["cst"].lower() != c:

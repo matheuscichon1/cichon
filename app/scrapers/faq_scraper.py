@@ -395,7 +395,8 @@ def _ask_gemini(question: str, context_blocks: list[str]) -> str | None:
         f"Contexto da base local (FAQs, Notas Técnicas e cClassTrib):\n{context_text}\n\n"
         f"Pergunta do usuário: {question}"
     )
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={api_key}"
+    model = os.getenv("GEMINI_MODEL", "gemini-3.8-flash").strip() or "gemini-3.8-flash"
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
     try:
         with httpx.Client(timeout=15) as client:
             resp = client.post(

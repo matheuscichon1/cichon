@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "federal_fallback": {
+    "minimum_rate_pct": "2.00",
+    "maximum_rate_pct": "5.00",
+    "source": "Lei Complementar nº 116/2003, art. 8º-A",
+    "withholding_note": "A retenção depende das hipóteses legais e da legislação municipal aplicável; não presumir retenção automática.",
+    "withholding_source": "Lei Complementar nº 116/2003, art. 6º",
+    "status": "faixa_federal_sem_aliquota_municipal"
+  },
+  "records": [],
+  "empty_status": "pendente_legislacao_local",
+  "required_source": "Lei municipal/decreto vigente e regra de retenção aplicável"
+}

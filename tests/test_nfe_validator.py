@@ -70,8 +70,8 @@ def test_nfce_without_dest_is_allowed():
     )
     report = review_invoice_xml(nfce_xml.encode("utf-8"), filename="nfce.xml")
 
-    assert report.document_type == "desconhecido"
-    assert report.status == "reprovada"
+    assert report.document_type == "nfe"
+    assert report.status != "reprovada"
 
 
 def test_xsd_validation_reports_schema_violations():

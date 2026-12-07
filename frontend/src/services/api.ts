@@ -1,13 +1,12 @@
 import type {
-  AiAnswer,
-  BatchReviewReport,
-  CfopItem,
-  DashboardSummary,
-  FaqItem,
-  NcmResponse,
-  NfseServiceItem,
-  ReformaItem,
-  TechnicalNote,
+  A1CertificateMeta,
+  ChatAttachment,
+  ChatResponse,
+  ChatSession,
+  ChatSessionDetail,
+  RichBlock,
+  SettingsOverview,
+  ToolEvent,
   User,
 } from '../types/api';
 
@@ -32,6 +31,14 @@ async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
     return undefined as T;
   }
   return res.json() as Promise<T>;
+}
+
+export interface StreamCallbacks {
+  onSession?: (data: { session_id: string; session_title: string }) => void;
+  onStatus?: (data: { tool: string; label: string }) => void;
+  onToolResult?: (data: ToolEvent & { rich_blocks?: RichBlock[] }) => void;
+  onDelta?: (text: string) => void;
+  onDone?: (data: ChatResponse) => void;
 }
 
 export const api = {
@@ -65,65 +72,119 @@ export const api = {
       }),
   },
 
-  review: {
-    upload: (files: File[], xsd?: File | null) => {
+  chat: {
+    listSessions: () => request<{ items: ChatSession[] }>('/api/chat/sessions'),
+    createSession: () =>
+      request<ChatSession>('/api/chat/sessions', { method: 'POST' }),
+    getSession: (sessionId: string) =>
+      request<ChatSessionDetail>(`/api/chat/sessions/${encodeURIComponent(sessionId)}`),
+    deleteSession: (sessionId: string) =>
+      request<{ status: string }>(`/api/chat/sessions/${encodeURIComponent(sessionId)}`, {
+        method: 'DELETE',
+      }),
+    uploadAttachments: (files: File[], sessionId?: string | null) => {
       const form = new FormData();
       files.forEach((f) => form.append('files', f));
-      if (xsd) form.append('xsd', xsd);
-      return request<BatchReviewReport>('/api/review', {
+      const qs = sessionId ? `?session_id=${encodeURIComponent(sessionId)}` : '';
+      return request<{ items: ChatAttachment[] }>(`/api/chat/attachments${qs}`, {
         method: 'POST',
         body: form,
       });
     },
-    sample: (sampleId: string) =>
-      request<BatchReviewReport>(`/api/review/sample/${sampleId}`, {
+    streamMessage: async (
+      payload: { message: string; session_id?: string | null; attachment_ids?: string[] },
+      callbacks: StreamCallbacks,
+    ): Promise<void> => {
+      const res = await fetch('/api/chat/stream', {
         method: 'POST',
-      }),
-  },
-
-  dashboard: {
-    summary: () => request<DashboardSummary>('/api/dashboard/summary'),
-    technicalNotes: (category = 'ALL', q = '') =>
-      request<{ items: TechnicalNote[] }>(
-        `/api/technical-notes?category=${encodeURIComponent(category)}&q=${encodeURIComponent(q)}`,
-      ),
-    runSefazScraper: () =>
-      request<{ status?: string; count?: number }>('/api/scrapers/sefaz/run', {
-        method: 'POST',
-      }),
-    runFaqScraper: () =>
-      request<{ status?: string; count?: number }>('/api/scrapers/faq/run', {
-        method: 'POST',
-      }),
-  },
-
-  ai: {
-    faqs: (q = '', category = 'ALL') =>
-      request<{ items: FaqItem[] }>(
-        `/api/ai/faqs?q=${encodeURIComponent(q)}&category=${encodeURIComponent(category)}`,
-      ),
-    ask: (question: string) =>
-      request<AiAnswer>('/api/ai/ask', {
-        method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ question }),
-      }),
+        body: JSON.stringify({
+          message: payload.message,
+          session_id: payload.session_id ?? null,
+          attachment_ids: payload.attachment_ids ?? [],
+        }),
+      });
+
+      if (!res.ok) {
+        let detail = `Erro ${res.status}`;
+        try {
+          const err = await res.json();
+          detail = err.detail || err.message || detail;
+        } catch {
+          // ignore
+        }
+        throw new Error(detail);
+      }
+
+      if (!res.body) {
+        throw new Error('Streaming indisponível no navegador.');
+      }
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder('utf-8');
+      let buffer = '';
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+
+        const frames = buffer.split('\n\n');
+        buffer = frames.pop() ?? '';
+
+        for (const frame of frames) {
+          if (!frame.trim()) continue;
+          let eventName = 'message';
+          const dataLines: string[] = [];
+          for (const line of frame.split('\n')) {
+            if (line.startsWith('event:')) {
+              eventName = line.slice(6).trim();
+            } else if (line.startsWith('data:')) {
+              dataLines.push(line.slice(5).trim());
+            }
+          }
+          if (dataLines.length === 0) continue;
+          const parsed = JSON.parse(dataLines.join('\n'));
+          if (eventName === 'session') callbacks.onSession?.(parsed);
+          else if (eventName === 'status') callbacks.onStatus?.(parsed);
+          else if (eventName === 'tool_result') callbacks.onToolResult?.(parsed);
+          else if (eventName === 'delta') callbacks.onDelta?.(parsed.text ?? '');
+          else if (eventName === 'done') callbacks.onDone?.(parsed);
+        }
+      }
+    },
   },
 
-  tables: {
-    cfop: (q = '', opType = 'ALL') =>
-      request<{ items: CfopItem[] }>(
-        `/api/cfop?q=${encodeURIComponent(q)}&op_type=${encodeURIComponent(opType)}`,
-      ),
-    ncm: (q = '', live = true) =>
-      request<NcmResponse>(`/api/ncm?q=${encodeURIComponent(q)}&live=${live}`),
-    reforma: (q = '', cst = 'ALL') =>
-      request<{ items: ReformaItem[] }>(
-        `/api/reforma?q=${encodeURIComponent(q)}&cst=${encodeURIComponent(cst)}`,
-      ),
-    nfseServices: (q = '', group = 'ALL') =>
-      request<{ items: NfseServiceItem[] }>(
-        `/api/nfse-services?q=${encodeURIComponent(q)}&group=${encodeURIComponent(group)}`,
+  settings: {
+    overview: () => request<SettingsOverview>('/api/settings/overview'),
+    uploadCertificate: (file: File, password: string, companyCnpj = '') => {
+      const form = new FormData();
+      form.append('file', file);
+      form.append('password', password);
+      if (companyCnpj) form.append('company_cnpj', companyCnpj);
+      return request<A1CertificateMeta>('/api/settings/certificate', {
+        method: 'POST',
+        body: form,
+      });
+    },
+    deleteCertificate: () =>
+      request<{ status: string }>('/api/settings/certificate', {
+        method: 'DELETE',
+      }),
+    createCompany: (payload: {
+      cnpj: string;
+      razao_social: string;
+      uf: string;
+      regime_tributario: string;
+    }) =>
+      request<{ status: string; cnpj: string; razao_social: string }>(
+        '/api/enterprise/companies',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        },
       ),
   },
 };
