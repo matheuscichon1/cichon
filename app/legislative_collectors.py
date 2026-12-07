@@ -117,17 +117,21 @@ def coletar_convenios_icms_confaz(
     *,
     current_year: int | None = None,
     client: httpx.Client | None = None,
+    fetcher: Any | None = None,
 ) -> list[LegislativeDocument]:
     """Coleta convênios recentes no índice oficial e extrai ementa e signatárias."""
     year = current_year or date.today().year
     owns_client = client is None
     http = client or httpx.Client(follow_redirects=True, timeout=20)
+    fetch = fetcher or http.get
     documents: list[LegislativeDocument] = []
     seen_urls: set[str] = set()
     try:
         for index_year in (year - 1, year):
             index_url = f"{CONFAZ_BASE_URL}/{index_year}"
-            response = http.get(index_url)
+            response = fetch(index_url)
+            if response is None:
+                continue
             response.raise_for_status()
             tree = html.fromstring(response.text)
             links: list[tuple[str, str]] = []
@@ -147,7 +151,9 @@ def coletar_convenios_icms_confaz(
                 reverse=True,
             )
             for label, detail_url in links[:80]:
-                detail_response = http.get(detail_url)
+                detail_response = fetch(detail_url)
+                if detail_response is None:
+                    continue
                 detail_response.raise_for_status()
                 content = detail_response.text
                 text = _clean_html_text(content)
@@ -188,8 +194,8 @@ def coletar_convenios_icms_confaz(
                 documents.append(LegislativeDocument(metadata, content))
         legacy_url = f"{CONFAZ_BASE_URL}/2018/CV142_18"
         if legacy_url not in seen_urls:
-            response = http.get(legacy_url)
-            if response.is_success:
+            response = fetch(legacy_url)
+            if response is not None and response.is_success:
                 content = response.text
                 text = _clean_html_text(content)
                 published = _published_date(text, 2018)
@@ -251,10 +257,11 @@ def _revoked_ricms_articles(content: str | bytes, metadata: dict[str, Any]) -> l
 class RicmsCollectorBase(ABC):
     """Contrato dos coletores estaduais de legislação tributária."""
 
-    def __init__(self, uf: str) -> None:
+    def __init__(self, uf: str, *, fetcher: Any | None = None) -> None:
         self.uf = uf.strip().upper()
         if self.uf not in UF_CODES:
             raise ValueError(f"UF inválida: {uf}")
+        self._fetcher = fetcher
 
     @abstractmethod
     def collect(self) -> list[LegislativeDocument]:
@@ -265,8 +272,10 @@ class ColetorRicmsPR(RicmsCollectorBase):
     """Coleta o RICMS consolidado e atos recentes da Receita Estadual do Paraná."""
 
     def collect(self) -> list[LegislativeDocument]:
-        documents = [
-            LegislativeDocument(
+        documents: list[LegislativeDocument] = []
+        ricms_content = self._get(PARANA_RICMS_PDF)
+        if ricms_content is not None:
+            documents.append(LegislativeDocument(
                 {
                     "tipo": "RICMS",
                     "numero": "7871",
@@ -281,12 +290,13 @@ class ColetorRicmsPR(RicmsCollectorBase):
                     "formato": "pdf",
                     "assunto_tags": ["RICMS", "ICMS", "Paraná"],
                 },
-                self._get(PARANA_RICMS_PDF),
-            )
-        ]
-        response = httpx.get(PARANA_LEGISLATION_URL, timeout=30, follow_redirects=True)
-        response.raise_for_status()
-        tree = html.fromstring(response.content)
+                ricms_content,
+            ))
+        index_content = self._get(PARANA_LEGISLATION_URL)
+        if index_content is None:
+            return documents
+        response = index_content
+        tree = html.fromstring(response)
         for row in tree.xpath("//tr"):
             cells = [" ".join(cell.text_content().split()) for cell in row.xpath("./th|./td")]
             text = " | ".join(cells)
@@ -312,6 +322,8 @@ class ColetorRicmsPR(RicmsCollectorBase):
             )
             replaces = re.search(r"Substitu[ií]do por\s*:?\s*(.+)", text, re.I)
             content = self._get(href)
+            if content is None:
+                continue
             documents.append(
                 LegislativeDocument(
                     {
@@ -334,9 +346,13 @@ class ColetorRicmsPR(RicmsCollectorBase):
             )
         return documents
 
-    @staticmethod
-    def _get(url: str) -> bytes:
-        response = httpx.get(url, timeout=30, follow_redirects=True)
+    def _get(self, url: str) -> bytes | None:
+        if self._fetcher is not None:
+            response = self._fetcher(url)
+            if response is None:
+                return None
+        else:
+            response = httpx.get(url, timeout=30, follow_redirects=True)
         response.raise_for_status()
         return response.content
 

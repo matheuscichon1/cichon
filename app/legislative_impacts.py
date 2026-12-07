@@ -432,7 +432,12 @@ def _synthesize_impact(
         return fallback
 
 
-def avaliar_impacto_nova_norma(norma_id: int) -> int:
+def avaliar_impacto_nova_norma(
+    norma_id: int,
+    *,
+    explicit_ncms: list[str] | None = None,
+    explicit_ufs: list[str] | None = None,
+) -> int:
     """Cruza a norma com perfis e itens fiscais autorizados das empresas."""
     today = date.today()
     since_180d = (today - timedelta(days=180)).isoformat()
@@ -479,11 +484,23 @@ def avaliar_impacto_nova_norma(norma_id: int) -> int:
         ]
     norm_text = "\n".join(excerpts)
     triggers = _extract_norm_triggers(norm_text)
+    if explicit_ncms:
+        triggers["ncms"] = sorted({
+            *triggers["ncms"],
+            *(code for value in explicit_ncms if (code := digits_only(value))),
+        })
     if not any((triggers["ncms"], triggers["cfops"], triggers["regimes"], triggers["concepts"])) and not _structural_norm(norm, norm_text):
         return 0
 
     created = 0
+    explicit_scope = {uf.upper() for uf in (explicit_ufs or [])}
     for company in companies:
+        if (
+            explicit_scope
+            and "ALL" not in explicit_scope
+            and str(company["uf"] or "").upper() not in explicit_scope
+        ):
+            continue
         if not _geographically_applicable(norm, company):
             continue
         company_regime = str(company["regime_tributario"] or "").strip().lower()

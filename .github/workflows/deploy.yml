@@ -87,6 +87,7 @@ jobs:
           GHCR_USERNAME: ${{ secrets.GHCR_USERNAME }}
           GHCR_TOKEN: ${{ secrets.GHCR_TOKEN }}
           DEPLOY_CONTAINER_NAME: ${{ secrets.DEPLOY_CONTAINER_NAME }}
+          DEPLOY_WORKER_CONTAINER_NAME: ${{ secrets.DEPLOY_WORKER_CONTAINER_NAME }}
           DEPLOY_HOST_PORT: ${{ secrets.DEPLOY_HOST_PORT }}
           DEPLOY_ENV_FILE: ${{ secrets.DEPLOY_ENV_FILE }}
         with:
@@ -95,11 +96,12 @@ jobs:
           key: ${{ secrets.DEPLOY_SSH_KEY }}
           passphrase: ${{ secrets.DEPLOY_SSH_PASSPHRASE }}
           port: ${{ secrets.DEPLOY_SSH_PORT || '22' }}
-          envs: GHCR_IMAGE,GHCR_USERNAME,GHCR_TOKEN,DEPLOY_CONTAINER_NAME,DEPLOY_HOST_PORT,DEPLOY_ENV_FILE
+          envs: GHCR_IMAGE,GHCR_USERNAME,GHCR_TOKEN,DEPLOY_CONTAINER_NAME,DEPLOY_WORKER_CONTAINER_NAME,DEPLOY_HOST_PORT,DEPLOY_ENV_FILE
           script: |
             set -eu
 
             CONTAINER_NAME="${DEPLOY_CONTAINER_NAME:-cichon}"
+            WORKER_CONTAINER_NAME="${DEPLOY_WORKER_CONTAINER_NAME:-${CONTAINER_NAME}-worker}"
             HOST_PORT="${DEPLOY_HOST_PORT:-8000}"
             ENV_FILE="${DEPLOY_ENV_FILE:-/opt/cichon/.env}"
 
@@ -114,10 +116,39 @@ jobs:
               docker rm -f "$CONTAINER_NAME"
             fi
 
+            OLD_WORKER_IMAGE=""
+            if docker inspect "$WORKER_CONTAINER_NAME" >/dev/null 2>&1; then
+              OLD_WORKER_IMAGE="$(docker inspect -f '{{.Image}}' "$WORKER_CONTAINER_NAME")"
+              docker rm -f "$WORKER_CONTAINER_NAME"
+            fi
+
             ENV_ARGS=""
             if [ -f "$ENV_FILE" ]; then
               ENV_ARGS="--env-file $ENV_FILE"
             fi
+
+            restore_previous_containers() {
+              docker rm -f "$CONTAINER_NAME" >/dev/null 2>&1 || true
+              docker rm -f "$WORKER_CONTAINER_NAME" >/dev/null 2>&1 || true
+              if [ -n "$OLD_IMAGE" ]; then
+                docker run -d \
+                  --name "$CONTAINER_NAME" \
+                  --restart unless-stopped \
+                  -p "${HOST_PORT}:8000" \
+                  -v cichon-data:/app/data \
+                  $ENV_ARGS \
+                  "$OLD_IMAGE"
+              fi
+              if [ -n "$OLD_WORKER_IMAGE" ]; then
+                docker run -d \
+                  --name "$WORKER_CONTAINER_NAME" \
+                  --restart unless-stopped \
+                  -v cichon-data:/app/data \
+                  $ENV_ARGS \
+                  "$OLD_WORKER_IMAGE" \
+                  .venv/bin/python -m app.legislative_worker
+              fi
+            }
 
             docker run -d \
               --name "$CONTAINER_NAME" \
@@ -138,15 +169,29 @@ jobs:
 
             if [ "$healthy" != "true" ]; then
               docker logs --tail 100 "$CONTAINER_NAME"
-              docker rm -f "$CONTAINER_NAME" >/dev/null 2>&1 || true
-              if [ -n "$OLD_IMAGE" ]; then
-                docker run -d \
-                  --name "$CONTAINER_NAME" \
-                  --restart unless-stopped \
-                  -p "${HOST_PORT}:8000" \
-                  -v cichon-data:/app/data \
-                  $ENV_ARGS \
-                  "$OLD_IMAGE"
+              restore_previous_containers
+              exit 1
+            fi
+
+            docker run -d \
+              --name "$WORKER_CONTAINER_NAME" \
+              --restart unless-stopped \
+              -v cichon-data:/app/data \
+              $ENV_ARGS \
+              "$GHCR_IMAGE" \
+              .venv/bin/python -m app.legislative_worker
+
+            worker_running=false
+            for i in $(seq 1 10); do
+              if [ "$(docker inspect -f '{{.State.Running}}' "$WORKER_CONTAINER_NAME" 2>/dev/null || true)" = "true" ]; then
+                worker_running=true
+                break
               fi
+              sleep 1
+            done
+
+            if [ "$worker_running" != "true" ]; then
+              docker logs --tail 100 "$WORKER_CONTAINER_NAME" || true
+              restore_previous_containers
               exit 1
             fi

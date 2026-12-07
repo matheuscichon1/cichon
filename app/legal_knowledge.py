@@ -41,6 +41,7 @@ _NORM_TYPES = (
     "NOTA_TECNICA",
     "AJUSTE_SINIEF",
     "CONVENIO_ICMS",
+    "PROTOCOLO_ICMS",
     "INSTRUCAO_NORMATIVA",
     "DECRETO",
     "RICMS",
@@ -458,7 +459,12 @@ def _ingest_content(conn: Any, metadata: dict[str, Any], content: str, content_t
     return len(chunks)
 
 
-def ingerir_legislacao_oficial(metadata: dict[str, Any], content: str | bytes | None = None) -> dict[str, Any]:
+def ingerir_legislacao_oficial(
+    metadata: dict[str, Any],
+    content: str | bytes | None = None,
+    *,
+    evaluate_impacts: bool = True,
+) -> dict[str, Any]:
     """Importa e indexa uma norma de URL oficial ou conteúdo HTML, PDF ou Markdown."""
     content_type = ""
     raw: bytes
@@ -494,7 +500,7 @@ def ingerir_legislacao_oficial(metadata: dict[str, Any], content: str | bytes | 
             ),
         ).fetchone()
     impacts_created = 0
-    if count and norm and norm["status_vigencia"] == "VIGENTE":
+    if evaluate_impacts and count and norm and norm["status_vigencia"] == "VIGENTE":
         from app.legislative_impacts import avaliar_impacto_nova_norma
 
         impacts_created = avaliar_impacto_nova_norma(int(norm["id"]))

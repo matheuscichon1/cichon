@@ -26,7 +26,7 @@ from app.routers.fiscal_tables import router as fiscal_tables_router
 from app.routers.fiscal_alerts import router as fiscal_alerts_router
 from app.routers.review import router as review_router
 from app.routers.settings import router as settings_router
-from app.legislative_collectors import run_legislative_sync
+from app.legislative_pipeline import init_pipeline_schema
 from app.scrapers.faq_scraper import run_faq_scraper
 from app.scrapers.sefaz_scraper import run_sefaz_scraper
 from app.storage import init_app_db
@@ -53,16 +53,6 @@ async def _daily_legislation_scheduler() -> None:
             pass
 
 
-async def _weekly_legislation_scheduler() -> None:
-    """Atualiza normas CONFAZ e RICMS semanalmente."""
-    while True:
-        await asyncio.sleep(7 * 24 * 60 * 60)
-        try:
-            await asyncio.to_thread(run_legislative_sync)
-        except Exception:
-            logger.exception("Falha ao executar a sincronização legislativa semanal.")
-
-
 async def _imap_fiscal_scheduler() -> None:
     """Busca novos XMLs nas caixas ativas a cada 15 minutos."""
     while True:
@@ -77,7 +67,6 @@ async def _imap_fiscal_scheduler() -> None:
 async def lifespan(_: FastAPI):
     tasks = [
         asyncio.create_task(_daily_legislation_scheduler()),
-        asyncio.create_task(_weekly_legislation_scheduler()),
         asyncio.create_task(_imap_fiscal_scheduler()),
     ]
     try:
@@ -109,6 +98,7 @@ async def friendly_http_exception_handler(_request: Request, exc: HTTPException)
 
 auth_db.init_db()
 init_app_db()
+init_pipeline_schema()
 init_chat_db()
 run_sefaz_scraper(include_live=False)
 run_faq_scraper()

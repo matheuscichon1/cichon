@@ -12,6 +12,7 @@ from app.dependencies import require_current_user
 from app.legal_knowledge import get_applicable_legislation_updates
 from app.legislative_impacts import get_legislative_impacts
 from app.legislative_collectors import active_company_ufs
+from app.legislative_pipeline import unhealthy_collector_sources
 from app.storage import query_analyzed_notes
 from app.validators.external_apis import lookup_cnpj_brasilapi
 
@@ -109,6 +110,24 @@ def _impact_banners(user_id: int) -> list[dict[str, object]]:
 @router.get("/alerts")
 def fiscal_alerts(user_id: int = Depends(require_current_user)):
     alerts: list[dict[str, object]] = []
+
+    for source in unhealthy_collector_sources():
+        last_success = source["ultima_sincronizacao_bem_sucedida"]
+        alerts.append({
+            "type": "alert_banner",
+            "title": f"Fonte normativa instável: {source['fonte']}",
+            "data": {
+                "severity": "warning",
+                "title": f"Falha recorrente na coleta de {source['fonte']}",
+                "description": (
+                    "A fonte falhou em três execuções consecutivas. "
+                    f"Última sincronização bem-sucedida: {last_success}."
+                ),
+                "action_query": (
+                    f"Verificar o estado do coletor legislativo {source['fonte']}"
+                ),
+            },
+        })
 
     alerts.extend(_impact_banners(user_id))
     legislation_alert = _weekly_legislation_alert(active_company_ufs(user_id))

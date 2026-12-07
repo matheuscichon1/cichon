@@ -10,7 +10,7 @@ from fastapi.responses import RedirectResponse
 
 from app.auth.db import get_conn
 from app.dependencies import require_current_user
-from app.legislative_collectors import run_legislative_sync
+from app.legislative_pipeline import run_normative_sync
 from app.scrapers.faq_scraper import run_faq_scraper
 from app.scrapers.sefaz_scraper import list_technical_notes, run_sefaz_scraper
 from app.storage import get_dashboard_summary
@@ -49,8 +49,8 @@ def get_technical_notes(
 
 @router.post("/legislacao/sync")
 def trigger_legislative_sync(_: int = Depends(require_current_user)):
-    """Executa a sincronização oficial de convênios e normas estaduais ativas."""
-    return run_legislative_sync()
+    """Dispara imediatamente o pipeline normativo sem competir com o worker."""
+    return run_normative_sync()
 
 
 @router.get("/technical-notes/{note_id}/pdf")
