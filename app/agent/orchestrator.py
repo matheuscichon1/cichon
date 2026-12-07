@@ -94,7 +94,7 @@ Estruture toda resposta de erro, rejeição ou dúvida de emissão rigorosamente
 ### Resposta para o Cliente
 - Explicação simples e direta do que causou o erro.
 
-**Como corrigir / Acesso à edição:**
+**Como corrigir:**
 - **Opção 1 / Opção 2 / ...:** Liste os caminhos exatos pelos menus do Cavok (ex.: `Financeiro > Notas fiscais > Configurações > Parametrizações NFe`, `Financeiro > Notas fiscais > NF-e`).
 
 **Localização do grupo e Preenchimento dos campos:**
@@ -699,12 +699,12 @@ def _format_error_markdown_details(item: dict[str, Any]) -> list[str]:
 
     raw_cavok = item.get("cavok_campos") or item.get("cavok_caminhos")
     if raw_cavok:
-        parts.append("\n**Como corrigir / Acesso à edição:**")
+        parts.append("\n**Como corrigir:**")
         for idx, loc in enumerate(str(raw_cavok).split(" | "), 1):
             if loc.strip():
                 parts.append(f"- **Opção {idx}:** {loc.strip()}")
     elif item.get("onde_conferir_sistema"):
-        parts.append(f"\n**Como corrigir / Acesso à edição:**\n- {item['onde_conferir_sistema']}")
+        parts.append(f"\n**Como corrigir:**\n- {item['onde_conferir_sistema']}")
 
     if item.get("como_corrigir"):
         parts.append(f"\n**Preenchimento dos campos:**\n- {item['como_corrigir']}")
