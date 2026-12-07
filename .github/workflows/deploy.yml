@@ -60,6 +60,7 @@ jobs:
 
   deploy:
     needs: build-and-push
+    if: ${{ secrets.DEPLOY_SSH_HOST != '' && secrets.DEPLOY_SSH_USER != '' && secrets.DEPLOY_SSH_KEY != '' }}
     runs-on: ubuntu-latest
 
     steps:
@@ -79,7 +80,6 @@ jobs:
           passphrase: ${{ secrets.DEPLOY_SSH_PASSPHRASE }}
           port: ${{ secrets.DEPLOY_SSH_PORT || '22' }}
           envs: GHCR_IMAGE,GHCR_USERNAME,GHCR_TOKEN,DEPLOY_CONTAINER_NAME,DEPLOY_HOST_PORT,DEPLOY_ENV_FILE
-          script_stop: true
           script: |
             set -eu
 
