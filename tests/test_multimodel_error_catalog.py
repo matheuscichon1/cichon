@@ -101,4 +101,4 @@ def test_ambiguous_code_surfaces_all_models_and_diagnostic_uses_catalog() -> Non
 
     reply, _ = _build_deterministic_reply("Rejeição 1037", [("diagnosticar_rejeicao_sefaz", diag)])
     assert "**Campos / Tags XML:**" in reply
-    assert "**Como corrigir:**" in reply
+    assert "**Como corrigir no Cavok" in reply

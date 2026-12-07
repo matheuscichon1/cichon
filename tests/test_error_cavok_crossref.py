@@ -76,7 +76,7 @@ def test_crossref_surfaces_in_api_tools_and_reply() -> None:
         ToolContext(user_id=1, attachment_ids=[]),
     )
     assert "/cvk/contabil/tabela2/" in (diag.data.get("cavok_rotas") or "")
-    assert "cbs_aliquota" in (diag.data.get("cavok_campos") or "")
+    assert "Alíquota CBS (%)" in (diag.data.get("cavok_campos") or "")
 
     lookup = _tool_lookup_error_or_faq(
         {"query": "E1301 NFS-e"},
@@ -85,7 +85,7 @@ def test_crossref_surfaces_in_api_tools_and_reply() -> None:
     assert "/cvk/contabil/nfsenacional/" in (lookup.data["catalog_summary"].get("cavok_rotas") or "")
 
     reply, _ = _build_deterministic_reply("Rejeição 1037", [("diagnosticar_rejeicao_sefaz", diag)])
-    assert "**Onde ajustar no Cavok:**" in reply
+    assert "**Como corrigir no Cavok" in reply
 
 
 def test_crossref_direct_helper_handles_import_and_fuel() -> None:
