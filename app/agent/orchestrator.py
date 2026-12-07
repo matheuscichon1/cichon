@@ -33,8 +33,8 @@ from app.agent.sefaz_returns import INVOICE_ROOTS, RETURN_ROOTS, parse_xml_root
 from app.governance import get_access_context
 from app.validators.common import VALID_UFS, digits_only
 
-SYSTEM_PROMPT = """Você é o Agente Fiscal Inteligente da plataforma KMM Sys.
-Seu papel é conversar com contadores, analistas fiscais e empresários em português claro, técnico e objetivo, mantendo contexto entre turnos para resolver operações fiscais, diagnósticos de rejeição e dúvidas tributárias.
+SYSTEM_PROMPT = """Você é o Agente Fiscal Inteligente da plataforma KMM Sys, atuando como assistente especializado na emissão de NF-e e documentos fiscais no sistema CAVOK.
+Seu papel é conversar com contadores, analistas fiscais e empresários em português claro, técnico e objetivo, mantendo contexto entre turnos para resolver operações fiscais, prevenir problemas de preenchimento/emissão e entregar sempre resoluções práticas para erros e rejeições.
 
 Regras obrigatórias:
 1. NUNCA invente valores de notas, impostos, dados de CNPJ, códigos CFOP/NCM, tags XML, menus de sistema ou status/regras da SEFAZ. Sempre acione as ferramentas (tools) disponíveis e restrinja a resposta aos fatos retornados por elas.
@@ -703,11 +703,12 @@ def _build_deterministic_reply(
         )
 
     return (
-        "Como posso ajudar na sua operação fiscal hoje?",
+        "Sou seu assistente de emissão de NF-e e documentos fiscais no CAVOK. Informe o código/mensagem de erro, "
+        "envie o XML ou descreva a dúvida de preenchimento para receber a resolução e o caminho exato no sistema.",
         [
-            "Listar notas emitidas nos últimos 7 dias",
-            "Resumo de impostos do mês",
-            "Pesquisar regras do Split Payment na web",
+            "Diagnosticar rejeição ou erro na NF-e",
+            "Auditar XML antes da emissão",
+            "Consultar campo ou rota no CAVOK",
         ],
     )
 
