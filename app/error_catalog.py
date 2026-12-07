@@ -1,9 +1,11 @@
 """Catálogo de códigos de erro fiscais (SEFAZ e validador interno) em linguagem simples."""
 
 from functools import lru_cache
+from typing import Any
 
 from pydantic import BaseModel
 
+from app.data.error_cavok_crossref import enrich_error_entry_with_cavok
 from app.data.error_source_importer import load_official_error_entries
 
 
@@ -18,6 +20,7 @@ class ErrorCatalogEntry(BaseModel):
     document_model: str | None = None
     source: str | None = None
     rules: list[dict[str, str]] | None = None
+    cavok_crossref: dict[str, Any] | None = None
 
 
 ERROR_CATALOG: dict[str, ErrorCatalogEntry] = {
@@ -176,11 +179,15 @@ def _enrich_static_entry(
         and _entry_matches_model(imported, "NF-E")
     ]
     if not matches:
+        if entry.cavok_crossref is None:
+            enriched = enrich_error_entry_with_cavok(entry.model_dump())
+            return entry.model_copy(update={"cavok_crossref": enriched["cavok_crossref"]})
         return entry
     descriptions = [entry.description]
     fixes = [entry.how_to_fix]
     sources = [entry.source] if entry.source else []
     rules = list(entry.rules or [])
+    cavok_crossref = entry.cavok_crossref
     for imported in matches:
         if imported.description and imported.description not in descriptions:
             descriptions.append(imported.description)
@@ -191,6 +198,8 @@ def _enrich_static_entry(
         for rule in imported.rules or []:
             if rule not in rules:
                 rules.append(rule)
+        if cavok_crossref is None and imported.cavok_crossref is not None:
+            cavok_crossref = imported.cavok_crossref
     return entry.model_copy(
         update={
             "description": "\n".join(descriptions),
@@ -198,6 +207,7 @@ def _enrich_static_entry(
             "document_model": entry.document_model or "NF-e",
             "source": "; ".join(sources) or None,
             "rules": rules or None,
+            "cavok_crossref": cavok_crossref,
         }
     )
 

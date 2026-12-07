@@ -250,11 +250,50 @@ def _parse_nfse_sheet(sheet: Any) -> list[dict[str, Any]]:
     if header_index is None:
         return []
 
+    xml_path_column = next(
+        (
+            index
+            for row in rows[: header_index + 1]
+            for index, value in enumerate(row)
+            if "CAMINHO NO XML" in _normalized(value)
+        ),
+        None,
+    )
+    xml_field_column = next(
+        (
+            index
+            for row in rows[: header_index + 1]
+            for index, value in enumerate(row)
+            if _normalized(value) == "CAMPO"
+        ),
+        None,
+    )
     rule_column = next((index for label, index in columns.items() if label.startswith("REGRAS DE NEGOCIO")), None)
     effect_column = next((index for label, index in columns.items() if label == "EFEITO"), None)
     note_column = next((index for label, index in columns.items() if "NOTAS EXPLICATIVAS" in label), None)
     entries: list[dict[str, Any]] = []
+    current_xml_path = ""
+    current_xml_field = ""
     for row in rows[header_index + 1 :]:
+        raw_path = (
+            str(row[xml_path_column] or "").strip()
+            if xml_path_column is not None and xml_path_column < len(row)
+            else ""
+        )
+        raw_field = (
+            str(row[xml_field_column] or "").strip()
+            if xml_field_column is not None and xml_field_column < len(row)
+            else ""
+        )
+        if raw_path == "-":
+            current_xml_path = ""
+            current_xml_field = "" if raw_field in {"", "-"} else raw_field
+        elif raw_path:
+            current_xml_path = raw_path
+            current_xml_field = "" if raw_field in {"", "-"} else raw_field
+        elif raw_field and raw_field != "-":
+            current_xml_field = raw_field
+
         code_value = row[columns["__code"]] if columns["__code"] < len(row) else None
         code = str(code_value or "").strip().upper()
         if not ERROR_CODE_PATTERN.fullmatch(code):
@@ -269,6 +308,11 @@ def _parse_nfse_sheet(sheet: Any) -> list[dict[str, Any]]:
         rule = str(rule_value or "").strip()
         effect = str(effect_value or "").strip()
         note = str(note_value or "").strip()
+        xml_location = (
+            f"{current_xml_path}{current_xml_field}"
+            if current_xml_path and current_xml_field
+            else (current_xml_path or current_xml_field)
+        )
         description = f"Regra oficial: {rule}" if rule else title
         if note and note not in {"-", "–"}:
             description += f" Observação: {note}"
@@ -290,6 +334,9 @@ def _parse_nfse_sheet(sheet: Any) -> list[dict[str, Any]]:
                         key: value
                         for key, value in {
                             "business_rule": rule,
+                            "fields_to_check": xml_location,
+                            "xml_path": current_xml_path,
+                            "xml_field": current_xml_field,
                             "effect": effect,
                             "notes": note,
                             "source_file": sheet.title,
@@ -322,6 +369,8 @@ def parse_nfse_rules(path: Path = NFSE_XLSX) -> list[dict[str, Any]]:
 
 @lru_cache(maxsize=1)
 def load_official_error_entries() -> dict[tuple[str, str], dict[str, Any]]:
+    from app.data.error_cavok_crossref import enrich_error_entry_with_cavok
+
     entries = parse_nfe_rejections()
     entries.extend(parse_nfse_rules())
     entries.extend(parse_detailed_rule_csv(NFE_RULES_CSV))
@@ -335,4 +384,6 @@ def load_official_error_entries() -> dict[tuple[str, str], dict[str, Any]]:
             merged[key] = entry
         else:
             _merge_entry(current, entry)
+    for entry in merged.values():
+        enrich_error_entry_with_cavok(entry)
     return merged

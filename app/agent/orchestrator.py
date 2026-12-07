@@ -622,6 +622,10 @@ def _format_error_markdown_details(item: dict[str, Any]) -> list[str]:
         parts.append(f"- **Campos / Tags XML:** `{item['campos_xml_conferir']}`")
     if item.get("onde_conferir_sistema"):
         parts.append(f"- **Onde conferir:** {item['onde_conferir_sistema']}")
+    if item.get("cavok_campos") or item.get("cavok_rotas"):
+        parts.append(f"- **Rotas / Campos CAVOK (TXT):** {item.get('cavok_campos') or item.get('cavok_rotas')}")
+    if item.get("cavok_lacunas"):
+        parts.append(f"- **Lacunas dicionário CAVOK:** {item['cavok_lacunas']}")
     if item.get("como_corrigir"):
         parts.append(f"- **Como corrigir:** {item['como_corrigir']}")
     if item.get("vigencia"):

@@ -1338,6 +1338,21 @@ def _summarize_catalog_entry(entry: ErrorCatalogEntry) -> dict[str, Any]:
         _add_unique(validities, rule.get("validity"))
         _add_unique(official_sources, rule.get("official_source"))
 
+    crossref = entry.cavok_crossref or {}
+    cavok_routes = list(crossref.get("routes") or [])
+    cavok_menus = list(crossref.get("menus") or [])
+    cavok_gaps = list(crossref.get("gap_notes") or [])
+    cavok_field_items: list[str] = []
+    for mapping in crossref.get("mappings") or []:
+        route = mapping.get("route", "")
+        table = mapping.get("table", "")
+        fields_preview = ", ".join(
+            f"{item['field']} ({item['label']})"
+            for item in (mapping.get("fields") or [])[:6]
+        )
+        if route and fields_preview:
+            cavok_field_items.append(f"{route} [{table}]: {fields_preview}")
+
     return {
         "codigo": entry.code,
         "modelo_documental": entry.document_model or "NF-e",
@@ -1348,6 +1363,11 @@ def _summarize_catalog_entry(entry: ErrorCatalogEntry) -> dict[str, Any]:
         "regras_negocio": business_rules[:4],
         "campos_xml_conferir": "; ".join(fields) or None,
         "onde_conferir_sistema": "; ".join(locations) or None,
+        "cavok_rotas": "; ".join(cavok_routes) or None,
+        "cavok_menus": "; ".join(cavok_menus) or None,
+        "cavok_campos": " | ".join(cavok_field_items) or None,
+        "cavok_cobertura": crossref.get("coverage"),
+        "cavok_lacunas": " | ".join(cavok_gaps) or None,
         "aplicacao": "; ".join(applications) or None,
         "vigencia": "; ".join(validities) or None,
         "como_corrigir": "; ".join(corrections) or entry.how_to_fix,
@@ -1401,6 +1421,8 @@ def _tool_diagnosticar_rejeicao_sefaz(args: dict[str, Any], ctx: ToolContext) ->
             {"Campo": "Regra(s) de negócio", "Diagnóstico": " | ".join(info["regras_negocio"]) or catalog_entry.description},
             {"Campo": "Campos / Tags XML", "Diagnóstico": info["campos_xml_conferir"] or "-"},
             {"Campo": "Onde conferir no sistema", "Diagnóstico": info["onde_conferir_sistema"] or "-"},
+            {"Campo": "Rotas / Campos CAVOK (TXT)", "Diagnóstico": info["cavok_campos"] or info["cavok_rotas"] or "-"},
+            {"Campo": "Lacunas dicionário CAVOK", "Diagnóstico": info["cavok_lacunas"] or "-"},
             {"Campo": "Como corrigir", "Diagnóstico": info["como_corrigir"]},
             {"Campo": "Vigência / Aplicação", "Diagnóstico": info["vigencia"] or info["aplicacao"] or "-"},
             {"Campo": "Fonte oficial", "Diagnóstico": info["fonte_oficial"] or "-"},
@@ -2187,6 +2209,8 @@ def _tool_lookup_error_or_faq(args: dict[str, Any], _ctx: ToolContext) -> ToolOu
             {"campo": "Regra / Causa", "detalhe": " | ".join(info["regras_negocio"]) or catalog_entry.description},
             {"campo": "Campos / Tags XML", "detalhe": info["campos_xml_conferir"] or "-"},
             {"campo": "Onde conferir no sistema", "detalhe": info["onde_conferir_sistema"] or "-"},
+            {"campo": "Rotas / Campos CAVOK (TXT)", "detalhe": info["cavok_campos"] or info["cavok_rotas"] or "-"},
+            {"campo": "Lacunas dicionário CAVOK", "detalhe": info["cavok_lacunas"] or "-"},
             {"campo": "Como corrigir", "detalhe": info["como_corrigir"]},
             {"campo": "Vigência / Aplicação", "detalhe": info["vigencia"] or info["aplicacao"] or "-"},
             {"campo": "Fonte oficial", "detalhe": info["fonte_oficial"] or "-"},
