@@ -401,6 +401,19 @@ def _plan_deterministic_tools(
             if token in lower:
                 args["module"] = module_name
                 break
+        if "route" not in args and "field_name" not in args and "module" not in args:
+            stopwords = {
+                "cavok", "onde", "como", "qual", "quais", "fica", "ajustar",
+                "corrigir", "campo", "campos", "tela", "menu", "rota", "rotas",
+                "sistema", "para", "sobre", "erro", "esta", "está", "no", "na",
+                "do", "da", "dos", "das", "em", "de", "o", "a", "os", "as", "um", "uma",
+            }
+            tokens = [
+                tok for tok in re.findall(r"[a-z0-9_/-]+", lower)
+                if len(tok) >= 3 and tok not in stopwords
+            ]
+            if tokens:
+                args["query"] = " ".join(tokens[:4])
         planned.append(("lookup_cavok_dictionary", args))
         return planned, None
 

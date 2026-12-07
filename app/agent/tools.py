@@ -1878,37 +1878,64 @@ def _tool_lookup_cavok_dictionary(args: dict[str, Any], _ctx: ToolContext) -> To
     linked_status = summarize_linked_fiscal_references(linked_refs)
     reference["linked_reference_status"] = linked_status
 
+    rich_blocks: list[dict[str, Any]] = []
     if reference["matches"]:
-        details = [
-            f"`{item['name']}` — {item['label']} "
-            f"({item['route']} / {item['table']})"
-            for item in reference["matches"]
+        by_location: dict[tuple[str, str, str, str], list[str]] = {}
+        table_rows: list[dict[str, str]] = []
+        for item in reference["matches"]:
+            key = (item["module"], item["menu"], item["route"], item["table"])
+            by_location.setdefault(key, []).append(f"{item['label']} (`{item['name']}`)")
+            table_rows.append(
+                {
+                    "caminho": f"{item['module']} > {item['menu']}",
+                    "rota": item["route"],
+                    "tabela": item["table"],
+                    "campo": f"{item['label']} (`{item['name']}`)",
+                }
+            )
+        location_lines = [
+            f"- **{mod} > {menu}** (`{route}` | `{table}`): " + ", ".join(fields)
+            for (mod, menu, route, table), fields in by_location.items()
         ]
         summary = (
-            f"Dicionário CAVOK: {reference['total_matches']} campo(s) correspondente(s), "
-            f"fonte `{reference['source_document']}`. "
-            + "; ".join(details)
+            f"**Onde ajustar no Cavok** ({reference['total_matches']} campo(s) encontrado(s) em `{reference['source_document']}`):\n"
+            + "\n".join(location_lines)
+        )
+        rich_blocks.append(
+            {
+                "type": "table",
+                "title": "Onde ajustar no Cavok (Dicionário de Dados)",
+                "data": {
+                    "columns": [
+                        {"key": "caminho", "label": "Módulo > Menu"},
+                        {"key": "rota", "label": "Rota"},
+                        {"key": "tabela", "label": "Tabela"},
+                        {"key": "campo", "label": "Campo (Rótulo / ID)"},
+                    ],
+                    "rows": table_rows[:30],
+                },
+            }
         )
     else:
-        routes = "; ".join(
-            f"{item['module']}: {item['path']}" for item in reference["routes"]
-        )
+        route_lines = [
+            f"- **{item['module']} > {item['menu']}** (`{item['path']}`)"
+            for item in reference["routes"]
+        ]
         summary = (
-            f"Dicionário CAVOK: {reference['module_count']} módulos, "
-            f"{reference['route_count']} rotas e {reference['field_count']} campos indexados. "
-            f"Fonte `{reference['source_document']}`. Rotas: {routes or 'nenhuma rota correspondente'}."
+            f"**Onde conferir no Cavok** (nenhum campo específico filtrado; {reference['route_count']} rotas disponíveis em `{reference['source_document']}`):\n"
+            + "\n".join(route_lines)
         )
     if linked_status:
         status_text = "; ".join(
             f"{name}: {detail['status']}"
             for name, detail in linked_status.items()
         )
-        summary += f" Situação das referências fiscais vinculadas: {status_text}."
+        summary += f"\n\nSituação das referências fiscais vinculadas: {status_text}."
     return ToolOutcome(
         ok=True,
         summary=summary,
         data=reference,
-        rich_blocks=[],
+        rich_blocks=rich_blocks,
         followups=["Consultar referência fiscal vinculada", "Validar formatos de campos CAVOK"],
     )
 
