@@ -31,6 +31,7 @@ class RichBlock(BaseModel):
         "chart",
         "action_confirm",
         "file_download",
+        "detail_card",
     ]
     title: str | None = None
     data: dict[str, Any] = Field(default_factory=dict)

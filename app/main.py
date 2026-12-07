@@ -27,6 +27,7 @@ from app.routers.fiscal_alerts import router as fiscal_alerts_router
 from app.routers.review import router as review_router
 from app.routers.settings import router as settings_router
 from app.legislative_pipeline import init_pipeline_schema
+from app.seeds.seed_sefaz_cstat import seed_sefaz_cstat
 from app.scrapers.faq_scraper import run_faq_scraper
 from app.scrapers.sefaz_scraper import run_sefaz_scraper
 from app.storage import init_app_db
@@ -100,6 +101,7 @@ auth_db.init_db()
 init_app_db()
 init_pipeline_schema()
 init_chat_db()
+seed_sefaz_cstat()
 run_sefaz_scraper(include_live=False)
 run_faq_scraper()
 

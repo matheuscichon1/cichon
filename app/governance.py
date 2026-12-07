@@ -18,6 +18,7 @@ READ_ONLY_TOOLS = {
     "consultar_legislacao_ativa",
     "consultar_impactos_legislativos",
     "auditar_xml_fiscal",
+    "diagnosticar_retorno_sefaz",
 }
 OPERATOR_TOOLS = READ_ONLY_TOOLS | {"gerar_pacote_contabil", "gerar_danfe"}
 TOOL_REQUIRED_PROFILE = {

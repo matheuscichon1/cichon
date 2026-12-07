@@ -24,7 +24,8 @@ export interface RichBlock {
     | 'chart'
     | 'action_confirm'
     | 'file_download'
-    | 'legal_citation';
+    | 'legal_citation'
+    | 'detail_card';
   title?: string | null;
   data: Record<string, unknown>;
   norma?: string | null;

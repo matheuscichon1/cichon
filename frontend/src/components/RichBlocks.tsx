@@ -500,7 +500,7 @@ export function RichBlocks({
           const description = String(blockData.description || '');
           const actionQuery = String(blockData.action_query || '');
           const Icon =
-            severity === 'critical'
+            severity === 'critical' || severity === 'danger'
               ? XCircle
               : severity === 'warning'
                 ? AlertTriangle
@@ -531,6 +531,36 @@ export function RichBlocks({
 
         if (block.type === 'action_confirm') {
           return <ActionConfirm key={idx} block={block} onQuickReply={onQuickReply} />;
+        }
+
+        if (block.type === 'detail_card') {
+          const cause = String(blockData.causa_raiz || '');
+          const origin = String(blockData.norma_origem || '');
+          const message = String(blockData.mensagem_sefaz || '');
+          const correction = String(blockData.como_corrigir || '');
+          const tags = Array.isArray(blockData.tags_xml)
+            ? blockData.tags_xml.map(String).join(', ')
+            : String(blockData.tags_xml || '');
+          const actionQuery = String(blockData.action_query || '');
+          return (
+            <article key={idx} className="rich-card sefaz-detail-card">
+              <div className="rich-card-title">{block.title || 'Detalhe da rejeição'}</div>
+              {cause && <p><strong>Causa raiz:</strong> {cause}</p>}
+              {origin && <p><strong>Norma de origem:</strong> {origin}</p>}
+              {message && <p><strong>Mensagem SEFAZ:</strong> {message}</p>}
+              {tags && <p><strong>Tags XML:</strong> <code>{tags}</code></p>}
+              {correction && <p><strong>Como corrigir:</strong> {correction}</p>}
+              {actionQuery && (
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={() => onQuickReply?.(actionQuery)}
+                >
+                  Enviar XML para correção
+                </button>
+              )}
+            </article>
+          );
         }
 
         if (block.type === 'legal_citation') {

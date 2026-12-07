@@ -97,6 +97,44 @@ def test_http_cache_skips_304_and_identical_content(monkeypatch, tmp_path):
     assert client.request_headers[2] == {"If-None-Match": '"v1"'}
 
 
+def test_http_cache_reuses_cached_html_for_portal_discovery(monkeypatch, tmp_path):
+    _setup_pipeline_db(monkeypatch, tmp_path)
+    url = "https://nfe.fazenda.gov.br/portal/documentos"
+    request = httpx.Request("GET", url)
+
+    class FakeClient:
+        def __init__(self):
+            self.responses = [
+                httpx.Response(
+                    200,
+                    headers={"etag": '"docs-v1"', "content-type": "text/html"},
+                    content=b"<html>official links</html>",
+                    request=request,
+                ),
+                httpx.Response(304, request=request),
+            ]
+
+        def get(self, _url, *, headers, timeout):
+            return self.responses.pop(0)
+
+    client = FakeClient()
+    pipeline.cached_http_get(
+        client,
+        url,
+        allowed_hosts={"nfe.fazenda.gov.br"},
+        reuse_cached_body=True,
+    )
+    reused = pipeline.cached_http_get(
+        client,
+        url,
+        allowed_hosts={"nfe.fazenda.gov.br"},
+        reuse_cached_body=True,
+    )
+
+    assert reused is not None
+    assert reused.content == b"<html>official links</html>"
+
+
 def test_source_alert_requires_three_failures_and_more_than_36_hours(
     monkeypatch,
     tmp_path,

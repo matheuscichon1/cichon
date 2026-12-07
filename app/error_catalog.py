@@ -1,6 +1,10 @@
 """Catálogo de códigos de erro fiscais (SEFAZ e validador interno) em linguagem simples."""
 
+from functools import lru_cache
+
 from pydantic import BaseModel
+
+from app.data.error_source_importer import load_official_error_entries
 
 
 class ErrorCatalogEntry(BaseModel):
@@ -11,6 +15,8 @@ class ErrorCatalogEntry(BaseModel):
     severity: str
     description: str
     how_to_fix: str
+    document_model: str | None = None
+    source: str | None = None
 
 
 ERROR_CATALOG: dict[str, ErrorCatalogEntry] = {
@@ -111,19 +117,63 @@ ERROR_CATALOG: dict[str, ErrorCatalogEntry] = {
         severity="critico",
         description="O valor do ISS não confere com a base de cálculo × alíquota informada.",
         how_to_fix="Recalcule ValorIss = BaseCalculo × Alíquota e atualize o ValorLiquidoNfse.",
+        document_model="NFS-e/DPS",
     ),
 }
 
 
-def lookup_error_code(query: str) -> ErrorCatalogEntry | None:
-    """Busca um código de erro exato (ignorando maiúsculas/minúsculas e espaços)."""
+def _normalize_document_model(document_model: str | None) -> str | None:
+    normalized = (document_model or "").strip().upper().replace(" ", "")
+    aliases = {
+        "NFE": "NF-E",
+        "MODELO55": "NF-E",
+        "NFCE": "NFC-E",
+        "MODELO65": "NFC-E",
+        "NFSE": "NFS-E/DPS",
+        "DPS": "NFS-E/DPS",
+        "NFS-E": "NFS-E/DPS",
+        "NFS-E/DPS": "NFS-E/DPS",
+    }
+    return aliases.get(normalized, normalized or None)
+
+
+@lru_cache(maxsize=1)
+def _imported_error_entries() -> tuple[ErrorCatalogEntry, ...]:
+    return tuple(
+        ErrorCatalogEntry(**entry)
+        for entry in load_official_error_entries().values()
+    )
+
+
+def _entry_matches_model(entry: ErrorCatalogEntry, document_model: str | None) -> bool:
+    if document_model is None:
+        return True
+    entry_model = _normalize_document_model(entry.document_model)
+    if entry_model is None:
+        return document_model == "NF-E"
+    if entry_model == "NF-E/NFC-E":
+        return document_model in {"NF-E", "NFC-E"}
+    return entry_model == document_model
+
+
+def lookup_error_code(query: str, document_model: str | None = None) -> ErrorCatalogEntry | None:
+    """Busca erros considerando o modelo documental quando ele for informado."""
     normalized = query.strip().upper()
     if not normalized:
         return None
-    if normalized in ERROR_CATALOG:
-        return ERROR_CATALOG[normalized]
-    # Permite buscar por prefixo ou trecho se não houver correspondência exata
-    for key, entry in ERROR_CATALOG.items():
-        if normalized in key or normalized in entry.title.upper():
+    normalized_model = _normalize_document_model(document_model)
+    entries = [*ERROR_CATALOG.values(), *_imported_error_entries()]
+    exact_matches = [entry for entry in entries if entry.code.upper() == normalized]
+    if exact_matches:
+        if normalized_model:
+            exact_matches = [entry for entry in exact_matches if _entry_matches_model(entry, normalized_model)]
+        if exact_matches:
+            return exact_matches[0]
+        return None
+
+    for entry in entries:
+        if not _entry_matches_model(entry, normalized_model):
+            continue
+        if normalized in entry.code.upper() or normalized in entry.title.upper():
             return entry
     return None

@@ -1064,6 +1064,21 @@ body {
   font-size: 0.86rem;
 }
 
+.sefaz-detail-card {
+  border-left: 4px solid var(--danger);
+}
+
+.sefaz-detail-card p {
+  margin: 7px 0;
+  color: var(--muted);
+  font-size: 0.86rem;
+}
+
+.sefaz-detail-card code {
+  font-family: var(--font-mono, monospace);
+  color: var(--text);
+}
+
 .action-confirm-actions,
 .rich-download-actions {
   display: flex;
@@ -1093,6 +1108,11 @@ body {
 }
 
 .rich-alert-banner.severity-critical {
+  border-left-color: var(--danger);
+  color: var(--danger);
+}
+
+.rich-alert-banner.severity-danger {
   border-left-color: var(--danger);
   color: var(--danger);
 }

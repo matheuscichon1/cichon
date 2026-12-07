@@ -13,6 +13,7 @@ from app.legislative_pipeline import (
     run_normative_sync,
 )
 from app.storage import init_app_db
+from app.seeds.seed_sefaz_cstat import seed_sefaz_cstat
 
 logger = logging.getLogger("cichon.legislative_worker")
 
@@ -21,6 +22,7 @@ async def run_worker() -> None:
     init_db()
     init_app_db()
     init_pipeline_schema()
+    seed_sefaz_cstat()
     while True:
         scheduled = next_scheduled_run()
         delay = max(0.0, (scheduled - datetime.now(scheduled.tzinfo)).total_seconds())

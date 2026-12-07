@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from io import BytesIO
 import base64
 import os
 import re
 import time
 from typing import Any, Callable
+import zipfile
 
 import httpx
 
@@ -27,6 +29,7 @@ from app.agent.tools import (
     ToolOutcome,
     execute_tool,
 )
+from app.agent.sefaz_returns import INVOICE_ROOTS, RETURN_ROOTS, parse_xml_root
 from app.governance import get_access_context
 from app.validators.common import VALID_UFS, digits_only
 
@@ -54,6 +57,80 @@ _LEGAL_QUERY_TERMS = (
     "obrigações acessórias", "obrigacao acessoria", "vigência", "vigencia",
     "nota técnica", "nota tecnica", "nt 2026.008",
 )
+_XML_ROOT_PATTERN = re.compile(
+    r"<(?P<tag>(?:[A-Za-z_][\w.-]*:)?(?:retEnviNFe|retConsReciNFe|retEvento|"
+    r"retInutNFe|retDistDFeInt|nfeProc|NFe))\b",
+    re.I,
+)
+
+
+def _extract_inline_xml(message: str) -> tuple[str | None, str | None]:
+    for match in _XML_ROOT_PATTERN.finditer(message):
+        local = match.group("tag").split(":")[-1]
+        close = re.search(
+            rf"</(?:[A-Za-z_][\w.-]*:)?{re.escape(local)}\s*>",
+            message[match.start() :],
+            re.I,
+        )
+        if close is None:
+            continue
+        end = match.start() + close.end()
+        candidate = message[match.start() : end]
+        root_name, _root = parse_xml_root(candidate)
+        if root_name in RETURN_ROOTS | INVOICE_ROOTS:
+            return root_name, candidate
+    return None, None
+
+
+def _attached_xml_roots(attachments: list[dict[str, Any]]) -> set[str]:
+    roots: set[str] = set()
+    for attachment in attachments:
+        filename = str(attachment.get("filename") or "").lower()
+        content = bytes(attachment.get("content_bytes") or b"")
+        files: list[bytes] = []
+        if filename.endswith(".zip"):
+            try:
+                with zipfile.ZipFile(BytesIO(content)) as archive:
+                    total_size = 0
+                    for info in archive.infolist()[:100]:
+                        if (
+                            not info.is_dir()
+                            and info.filename.lower().endswith(".xml")
+                            and info.file_size <= 10 * 1024 * 1024
+                            and total_size + info.file_size <= 25 * 1024 * 1024
+                        ):
+                            files.append(archive.read(info.filename))
+                            total_size += info.file_size
+            except (zipfile.BadZipFile, OSError):
+                continue
+        elif filename.endswith(".xml"):
+            files.append(content)
+        for xml_content in files:
+            root_name, _root = parse_xml_root(xml_content)
+            if root_name in RETURN_ROOTS | INVOICE_ROOTS:
+                roots.add(root_name)
+    return roots
+
+
+def _plan_xml_root_tools(
+    message: str,
+    attachments: list[dict[str, Any]],
+) -> list[tuple[str, dict[str, Any]]] | None:
+    roots = _attached_xml_roots(attachments)
+    inline_root, inline_xml = _extract_inline_xml(message)
+    if inline_root:
+        roots.add(inline_root)
+    if not roots:
+        return None
+
+    planned: list[tuple[str, dict[str, Any]]] = []
+    if roots & RETURN_ROOTS:
+        args = {"xml_content": inline_xml} if inline_root in RETURN_ROOTS and inline_xml else {}
+        planned.append(("diagnosticar_retorno_sefaz", args))
+    if roots & INVOICE_ROOTS:
+        args = {"xml_content": inline_xml} if inline_root in INVOICE_ROOTS and inline_xml else {}
+        planned.append(("auditar_xml_fiscal", args))
+    return planned
 
 
 def _build_user_system_prompt(user_id: int) -> str:
@@ -797,12 +874,17 @@ def run_chat_turn(
     )
     emit("status", {"tool": "orchestrator", "label": "Interpretando solicitação..."})
 
-    gemini_out = _run_gemini_loop(history, user_text, ctx, emit)
+    xml_preflight = _plan_xml_root_tools(user_text, loaded_att_meta)
+    gemini_out = None if xml_preflight is not None else _run_gemini_loop(history, user_text, ctx, emit)
     if gemini_out is not None:
         reply, tool_events, rich_blocks, followups, model_used = gemini_out
     else:
         model_used = "deterministic"
-        planned, direct_reply = _plan_deterministic_tools(user_text, att_ids, history, user_id=user_id)
+        planned, direct_reply = (
+            (xml_preflight, None)
+            if xml_preflight is not None
+            else _plan_deterministic_tools(user_text, att_ids, history, user_id=user_id)
+        )
         tool_events = []
         rich_blocks = []
         outcomes: list[tuple[str, ToolOutcome]] = []

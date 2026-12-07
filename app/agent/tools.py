@@ -23,6 +23,7 @@ from app.agent.fiscal_audit import audit_invoice_xml, build_audit_response
 from app.legal_knowledge import consultar_legislacao_ativa
 from app.legislative_impacts import get_legislative_impacts, mark_legislative_impact_read
 from app.agent.schemas import ToolResponse
+from app.agent.sefaz_returns import INVOICE_ROOTS, RETURN_ROOTS, diagnose_return_xml, parse_xml_root
 from app.agent.store import (
     get_a1_certificate_metadata,
     load_chat_attachments,
@@ -117,6 +118,7 @@ PRIVATE_DATA_TOOLS = {
     "manifestar_nfe",
     "auditar_xml_fiscal",
     "diagnosticar_rejeicao_sefaz",
+    "diagnosticar_retorno_sefaz",
 }
 
 
@@ -145,6 +147,7 @@ TOOL_STATUS_LABELS: dict[str, str] = {
     "manifestar_nfe": "Executando manifestação na SEFAZ...",
     "auditar_xml_fiscal": "Auditando estrutura e conformidade fiscal do XML...",
     "diagnosticar_rejeicao_sefaz": "Diagnosticando rejeição SEFAZ e regra aplicável...",
+    "diagnosticar_retorno_sefaz": "Diagnosticando XML de retorno da SEFAZ...",
     "consultar_legislacao_ativa": "Consultando dispositivos legais vigentes na base fiscal...",
     "consultar_impactos_legislativos": "Analisando impactos legislativos no perfil da empresa...",
 }
@@ -320,11 +323,19 @@ TOOL_DECLARATIONS: list[dict[str, Any]] = [
     },
     {
         "name": "lookup_error_or_faq",
-        "description": "Explica códigos de rejeição da SEFAZ (ex: 204, 539, 564, 610, 778, 938) ou dúvidas fiscais/FAQs.",
+        "description": (
+            "Explica códigos de rejeição de NF-e/NFC-e (numéricos) e NFS-e/DPS (E####), "
+            "ou dúvidas fiscais/FAQs. Informe o modelo para evitar ambiguidades."
+        ),
         "parameters": {
             "type": "object",
             "properties": {
                 "query": {"type": "string", "description": "Código de erro ou pergunta fiscal."},
+                "document_model": {
+                    "type": "string",
+                    "enum": ["NF-e", "NFC-e", "NFS-e/DPS"],
+                    "description": "Modelo documental do código, quando conhecido.",
+                },
             },
             "required": ["query"],
         },
@@ -526,6 +537,22 @@ TOOL_DECLARATIONS: list[dict[str, Any]] = [
                 "mensagem_erro": {"type": "string", "description": "Texto completo da rejeição SEFAZ."},
             },
             "required": ["codigo_cstat", "mensagem_erro"],
+        },
+    },
+    {
+        "name": "diagnosticar_retorno_sefaz",
+        "description": (
+            "Analisa XMLs de retorno SEFAZ (retEnviNFe, retConsReciNFe, retEvento, "
+            "retInutNFe ou retDistDFeInt), cruza cStat com o catálogo oficial e orienta a correção."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "xml_content": {
+                    "type": "string",
+                    "description": "XML de retorno colado no chat; opcional quando houver anexo XML/ZIP.",
+                },
+            },
         },
     },
 ]
@@ -1130,11 +1157,14 @@ def _expand_loaded_files(raw_files: list[tuple[str, bytes]]) -> list[tuple[str, 
         if fname.lower().endswith(".zip"):
             try:
                 with zipfile.ZipFile(io.BytesIO(content)) as zf:
-                    for info in zf.infolist():
+                    total_size = 0
+                    for info in zf.infolist()[:100]:
                         if info.is_dir() or not info.filename.lower().endswith(".xml"):
                             continue
-                        if info.file_size <= MAX_FILE_BYTES:
-                            expanded.append((info.filename, zf.read(info.filename)))
+                        if info.file_size > MAX_FILE_BYTES or total_size + info.file_size > 25 * 1024 * 1024:
+                            continue
+                        expanded.append((info.filename, zf.read(info.filename)))
+                        total_size += info.file_size
             except zipfile.BadZipFile:
                 continue
         else:
@@ -1146,6 +1176,9 @@ def _tool_auditar_xml_fiscal(args: dict[str, Any], ctx: ToolContext) -> ToolOutc
     loaded_files: list[tuple[str, bytes]] = []
     if ctx.attachment_ids:
         loaded_files = _expand_loaded_files(load_chat_attachments(ctx.user_id, ctx.attachment_ids))
+    inline_xml = str(args.get("xml_content") or "").strip()
+    if inline_xml:
+        loaded_files.append(("xml_colado.xml", inline_xml.encode("utf-8")))
     sample_id = str(args.get("sample_id") or "").strip().lower()
     if not loaded_files and sample_id:
         sample = SAMPLES.get("todos" if sample_id == "todos" else ({"nfe": "nfe_valida", "nfse": "nfse_erros"}.get(sample_id, sample_id)))
@@ -1178,7 +1211,13 @@ def _tool_auditar_xml_fiscal(args: dict[str, Any], ctx: ToolContext) -> ToolOutc
     historical_anomalies: list[dict[str, Any]] = []
     item_count = 0
     valid_xml_files: list[tuple[str, bytes]] = []
-    xml_files = [(filename, content) for filename, content in loaded_files if filename.lower().endswith(".xml")]
+    xml_files: list[tuple[str, bytes]] = []
+    for filename, content in loaded_files:
+        if not filename.lower().endswith(".xml"):
+            continue
+        root_name, _root = parse_xml_root(content)
+        if root_name is None or root_name in INVOICE_ROOTS:
+            xml_files.append((filename, content))
     if not xml_files:
         response = ToolResponse(
             llm_context={"resumo": "Nenhum XML fiscal foi encontrado nos anexos.", "apontamentos": []},
@@ -1275,6 +1314,99 @@ def _tool_diagnosticar_rejeicao_sefaz(args: dict[str, Any], ctx: ToolContext) ->
             }},
         ],
         followups=["Exibir Nota Técnica correspondente", "Auditar XML anexado"],
+    )
+
+
+def _tool_diagnosticar_retorno_sefaz(args: dict[str, Any], ctx: ToolContext) -> ToolOutcome:
+    loaded_files: list[tuple[str, bytes]] = []
+    if ctx.attachment_ids:
+        loaded_files = _expand_loaded_files(load_chat_attachments(ctx.user_id, ctx.attachment_ids))
+    inline_xml = str(args.get("xml_content") or "").strip()
+    if inline_xml:
+        loaded_files.append(("xml_colado.xml", inline_xml.encode("utf-8")))
+
+    documents: list[tuple[str, bytes]] = []
+    for filename, content in loaded_files:
+        if not filename.lower().endswith(".xml"):
+            continue
+        root_name, _root = parse_xml_root(content)
+        if root_name in RETURN_ROOTS:
+            documents.append((filename, content))
+    if not documents:
+        block = {
+            "type": "alert_banner",
+            "severity": "warning",
+            "title": "XML de retorno não encontrado",
+            "description": (
+                "Anexe ou cole um XML com raiz retEnviNFe, retConsReciNFe, retEvento, "
+                "retInutNFe ou retDistDFeInt."
+            ),
+        }
+        context = {"resumo": "Nenhum XML de retorno SEFAZ foi encontrado.", "cstats_retornados": []}
+        return ToolOutcome(
+            ok=False,
+            summary=context["resumo"],
+            data=context,
+            rich_blocks=[block],
+            followups=["Anexar XML de retorno da SEFAZ"],
+            llm_context=context,
+            ui_blocks=[block],
+        )
+
+    contexts: list[dict[str, Any]] = []
+    blocks: list[dict[str, Any]] = []
+    detail_titles: set[str] = set()
+    for filename, content in documents:
+        try:
+            result = diagnose_return_xml(content)
+        except ValueError as exc:
+            block = {
+                "type": "alert_banner",
+                "severity": "warning",
+                "title": f"Não foi possível analisar {filename}",
+                "description": str(exc),
+            }
+            blocks.append(block)
+            continue
+        contexts.append(result["llm_context"])
+        for result_block in result["ui_blocks"]:
+            if result_block.get("type") == "detail_card":
+                title = str(result_block.get("title") or "")
+                if title in detail_titles:
+                    continue
+                detail_titles.add(title)
+            blocks.append(result_block)
+
+    all_results = [
+        item
+        for context in contexts
+        for item in context.get("cstats_retornados", [])
+    ]
+    summary = (
+        f"{len(documents)} XML(s) de retorno analisado(s), com {len(all_results)} ocorrência(s) de cStat."
+        if contexts
+        else "Nenhum XML de retorno válido pôde ser analisado."
+    )
+    context = {
+        "resumo": summary,
+        "chaves_analisadas": sorted(
+            {key for item in contexts for key in item.get("chaves_analisadas", [])}
+        ),
+        "cstats_retornados": all_results,
+        "instrucoes_correcao": [
+            instruction
+            for item in contexts
+            for instruction in item.get("instrucoes_correcao", [])
+        ],
+    }
+    return ToolOutcome(
+        ok=not any(item["tipo_retorno"] in {"REJEICAO", "DENEGACAO"} for item in all_results),
+        summary=summary,
+        data=context,
+        rich_blocks=blocks,
+        followups=["Enviar o XML original da NF-e para auditoria e correção automática"],
+        llm_context=context,
+        ui_blocks=blocks,
     )
 
 
@@ -1833,8 +1965,16 @@ def _tool_simulate_tax_reform(args: dict[str, Any], ctx: ToolContext) -> ToolOut
 
 def _tool_lookup_error_or_faq(args: dict[str, Any], _ctx: ToolContext) -> ToolOutcome:
     query = str(args.get("query") or "").strip()
-    digits_match = re.search(r"\b(\d{3})\b", query)
-    catalog_entry = lookup_error_code(digits_match.group(1) if digits_match else query)
+    code_match = re.search(r"\b(E\d{4}|\d{3,4})\b", query, re.IGNORECASE)
+    document_model = str(args.get("document_model") or "").strip() or None
+    if document_model is None:
+        if re.search(r"\b(?:NFS-?E|DPS)\b", query, re.IGNORECASE):
+            document_model = "NFS-e/DPS"
+        elif re.search(r"\bNFC-?E\b", query, re.IGNORECASE):
+            document_model = "NFC-e"
+        elif re.search(r"\bNF-?E\b", query, re.IGNORECASE):
+            document_model = "NF-e"
+    catalog_entry = lookup_error_code(code_match.group(1) if code_match else query, document_model)
     faq_res = answer_fiscal_question(query)
     faqs = list_faqs(query=query)[:5]
 
@@ -1850,10 +1990,11 @@ def _tool_lookup_error_or_faq(args: dict[str, Any], _ctx: ToolContext) -> ToolOu
 
     rich_blocks = []
     if catalog_entry:
+        model_label = f" — {catalog_entry.document_model}" if catalog_entry.document_model else ""
         rich_blocks.append(
             {
                 "type": "badges",
-                "title": f"Código {catalog_entry.code} — {catalog_entry.title}",
+                "title": f"Código {catalog_entry.code}{model_label} — {catalog_entry.title}",
                 "data": {
                     "items": [
                         {"label": f"Severidade: {catalog_entry.severity.upper()}", "tone": "danger"},
@@ -2600,6 +2741,7 @@ TOOL_HANDLERS: dict[str, Callable[[dict[str, Any], ToolContext], ToolOutcome]] =
     "search_learned_knowledge": _tool_search_learned_knowledge,
     "auditar_xml_fiscal": _tool_auditar_xml_fiscal,
     "diagnosticar_rejeicao_sefaz": _tool_diagnosticar_rejeicao_sefaz,
+    "diagnosticar_retorno_sefaz": _tool_diagnosticar_retorno_sefaz,
     "gerar_pacote_contabil": _tool_gerar_pacote_contabil,
     "preparar_manifestacao_destinatario": _tool_preparar_manifestacao_destinatario,
     "manifestar_nfe": _tool_manifestar_nfe,

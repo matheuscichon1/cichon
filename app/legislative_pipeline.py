@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import date, datetime, time as datetime_time, timedelta
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import hashlib
 from io import BytesIO
 import json
@@ -95,6 +95,7 @@ _EXTRACTION_SCHEMA = {
 class CollectorBatch:
     documents: list[LegislativeDocument]
     errors: list[str]
+    pages: list[tuple[str, bytes]] = field(default_factory=list)
 
 
 def init_pipeline_schema() -> None:
@@ -113,7 +114,8 @@ def init_pipeline_schema() -> None:
                 etag TEXT,
                 last_modified TEXT,
                 hash_conteudo TEXT NOT NULL,
-                checked_at REAL NOT NULL
+                checked_at REAL NOT NULL,
+                response_body BLOB
             );
             CREATE TABLE IF NOT EXISTS diario_oficial_atos (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -174,6 +176,13 @@ def init_pipeline_schema() -> None:
                 ON ncm_matriz_tributaria(ncm, uf, inicio_vigencia, fim_vigencia);
             """
         )
+        cache_columns = {
+            row["name"] for row in conn.execute(
+                "PRAGMA table_info(legislacao_http_cache)"
+            ).fetchall()
+        }
+        if "response_body" not in cache_columns:
+            conn.execute("ALTER TABLE legislacao_http_cache ADD COLUMN response_body BLOB")
         act_columns = {
             row["name"] for row in conn.execute(
                 "PRAGMA table_info(diario_oficial_atos)"
@@ -316,12 +325,13 @@ def cached_http_get(
     url: str,
     *,
     allowed_hosts: set[str],
+    reuse_cached_body: bool = False,
 ) -> httpx.Response | None:
     if not _is_official_https_url(url, allowed_hosts):
         raise ValueError(f"URL fora da lista de fontes oficiais: {url}")
     with get_conn() as conn:
         cached = conn.execute(
-            "SELECT etag, last_modified, hash_conteudo FROM legislacao_http_cache WHERE url=?",
+            "SELECT etag, last_modified, hash_conteudo, response_body FROM legislacao_http_cache WHERE url=?",
             (url,),
         ).fetchone()
     headers: dict[str, str] = {}
@@ -351,6 +361,17 @@ def cached_http_get(
                             url,
                         ),
                     )
+                if reuse_cached_body and cached and cached["response_body"] is not None:
+                    return httpx.Response(
+                        200,
+                        content=bytes(cached["response_body"]),
+                        headers={"content-type": "text/html"},
+                        request=response.request,
+                    )
+                if reuse_cached_body:
+                    response = client.get(url, headers={}, timeout=HTTP_TIMEOUT_SECONDS)
+                    response.raise_for_status()
+                    break
                 return None
             response.raise_for_status()
             break
@@ -373,13 +394,14 @@ def cached_http_get(
         conn.execute(
             """
             INSERT INTO legislacao_http_cache
-                (url, etag, last_modified, hash_conteudo, checked_at)
-            VALUES (?, ?, ?, ?, ?)
+                (url, etag, last_modified, hash_conteudo, checked_at, response_body)
+            VALUES (?, ?, ?, ?, ?, ?)
             ON CONFLICT(url) DO UPDATE SET
                 etag=excluded.etag,
                 last_modified=excluded.last_modified,
                 hash_conteudo=excluded.hash_conteudo,
-                checked_at=excluded.checked_at
+                checked_at=excluded.checked_at,
+                response_body=COALESCE(excluded.response_body, legislacao_http_cache.response_body)
             """,
             (
                 url,
@@ -387,9 +409,10 @@ def cached_http_get(
                 response.headers.get("last-modified"),
                 digest,
                 time.time(),
+                content if reuse_cached_body and len(content) <= 2 * 1024 * 1024 else None,
             ),
         )
-    if cached and cached["hash_conteudo"] == digest:
+    if cached and cached["hash_conteudo"] == digest and not reuse_cached_body:
         return None
     return response
 
@@ -402,15 +425,16 @@ def _official_client() -> httpx.Client:
     )
 
 
-def coletar_portal_nfe(client: httpx.Client) -> list[LegislativeDocument]:
+def coletar_portal_nfe(client: httpx.Client) -> CollectorBatch:
     index_url = "https://www.nfe.fazenda.gov.br/portal/principal.aspx"
     response = cached_http_get(
         client,
         index_url,
         allowed_hosts={"nfe.fazenda.gov.br"},
+        reuse_cached_body=True,
     )
     if response is None:
-        return []
+        return CollectorBatch([], [], [])
     documents: list[LegislativeDocument] = []
     pages: list[tuple[str, bytes]] = [(index_url, response.content)]
     index = html.fromstring(response.content)
@@ -425,6 +449,7 @@ def coletar_portal_nfe(client: httpx.Client) -> list[LegislativeDocument]:
             client,
             page_url,
             allowed_hosts={"nfe.fazenda.gov.br"},
+            reuse_cached_body=True,
         )
         if page is not None:
             pages.append((page_url, page.content))
@@ -436,7 +461,7 @@ def coletar_portal_nfe(client: httpx.Client) -> list[LegislativeDocument]:
             url = urljoin(page_url, str(anchor.get("href") or ""))
             match = re.search(
                 r"nota\s+t[eé]cnica|\bNT\s*\d|MOC|cClassTrib|cStat|reforma\s+tribut[aá]ria|"
-                r"tabela\s+(?:CST|IBS|CBS)",
+                r"tabela\s+(?:CST|IBS|CBS)|mensagens.*regras.*valid",
                 f"{title} {url}",
                 re.I,
             )
@@ -449,6 +474,12 @@ def coletar_portal_nfe(client: httpx.Client) -> list[LegislativeDocument]:
             ):
                 continue
             seen_urls.add(url)
+            catalog_text = f"{title} {url}"
+            if re.search(r"tabela.*mensagens|mensagens.*regras.*valid", catalog_text, re.I) or (
+                re.search(r"cstat", catalog_text, re.I)
+                and re.search(r"\.(?:xlsx|csv)(?:$|[?#])|planilha|excel|download|baixar", catalog_text, re.I)
+            ):
+                continue
             content_response = cached_http_get(
                 client,
                 url,
@@ -492,7 +523,7 @@ def coletar_portal_nfe(client: httpx.Client) -> list[LegislativeDocument]:
                     detail,
                 )
             )
-    return documents
+    return CollectorBatch(documents, [], pages)
 
 
 def coletar_confaz(client: httpx.Client) -> list[LegislativeDocument]:
@@ -680,7 +711,7 @@ def coletar_estaduais_ativos(client: httpx.Client) -> CollectorBatch:
         except Exception as exc:
             errors.append(f"{uf}: {exc}")
             logger.exception("Falha na coleta estadual da UF %s.", uf)
-    return CollectorBatch(documents, errors)
+    return CollectorBatch(documents, errors, [])
 
 
 def coletar_tabela_ncm_vigente(client: httpx.Client) -> list[dict[str, Any]]:
@@ -1185,6 +1216,9 @@ def _record_source_log(
 def run_normative_sync() -> dict[str, Any]:
     """Executa os cinco coletores isoladamente sob trava distribuída."""
     init_pipeline_schema()
+    from app.seeds.seed_sefaz_cstat import seed_sefaz_cstat
+
+    seed_sefaz_cstat()
     owner = acquire_worker_lock()
     if owner is None:
         return {"status": "already_running", "job_name": JOB_NAME, "results": []}
@@ -1213,9 +1247,26 @@ def run_normative_sync() -> dict[str, Any]:
             try:
                 with _official_client() as client:
                     collected = collect(client)
-                if isinstance(collected, CollectorBatch):
-                    errors.extend(collected.errors)
-                    collected = collected.documents
+                    portal_pages: list[tuple[str, bytes]] = []
+                    if isinstance(collected, CollectorBatch):
+                        errors.extend(collected.errors)
+                        portal_pages = collected.pages
+                        collected = collected.documents
+                    if source == "PORTAL_NFE":
+                        try:
+                            from app.workers.collectors.sefaz_cstat_importer import (
+                                importar_catalogo_cstat_sefaz,
+                            )
+
+                            cstat_result = importar_catalogo_cstat_sefaz(
+                                client=client,
+                                seed_pages=portal_pages,
+                            )
+                            processed += cstat_result["processados"]
+                            changed += cstat_result["importados"] + cstat_result["enriquecidos"]
+                        except Exception as exc:
+                            errors.append(f"Catálogo cStat: {exc}")
+                            logger.exception("Falha ao importar o catálogo cStat da SEFAZ.")
                 if source == "TABELA_NCM":
                     processed = len(collected)
                     changed = _persist_ncm_catalog(collected)
