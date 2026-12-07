@@ -703,9 +703,6 @@ def _format_error_markdown_details(item: dict[str, Any]) -> list[str]:
         menu_arrows = str(item["onde_conferir_sistema"]).replace(" > ", " → ")
         parts.append(f"\n**Como corrigir no Cavok (escolha o cenário da sua operação):**\n* **Cenário A:** Acesse *{menu_arrows}* e revise os dados da operação.")
 
-    if item.get("como_corrigir"):
-        parts.append(f"\n**Orientação técnica:** {item['como_corrigir']}")
-
     parts.append(
         "\n**Como concluir o envio:**\n"
         "Salve as alterações no **Cavok**, acesse o documento no menu correspondente, "
