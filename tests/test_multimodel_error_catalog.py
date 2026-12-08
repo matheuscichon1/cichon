@@ -84,6 +84,7 @@ def test_ambiguous_code_surfaces_all_models_and_diagnostic_uses_catalog() -> Non
     assert {"NF-e", "CT-e OS"}.issubset(models)
     assert ambiguous.llm_context is not None
     assert ambiguous.llm_context["ambiguidade_modelos"] is True
+    assert "qual tipo de documento" in ambiguous.summary.lower()
 
     diag = _tool_diagnosticar_rejeicao_sefaz(
         {"codigo_cstat": "1037", "mensagem_erro": "Rejeição 1037 NF-e Alíquota CBS inválida"},

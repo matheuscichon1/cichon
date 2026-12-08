@@ -51,6 +51,7 @@ from app.data.fiscal_tables import (
     search_reforma,
     search_uf_portals,
 )
+from app.agent.json_reader import analyze_fiscal_json, extract_inline_json
 from app.error_catalog import ErrorCatalogEntry, lookup_error_candidates, lookup_error_code
 from app.governance import profile_allows_tool, required_profile_for_tool
 from app.gazettes import search_gazettes
@@ -137,10 +138,11 @@ TOOL_STATUS_LABELS: dict[str, str] = {
     "get_legislation_and_technical_notes": "Consultando legislação estadual e Notas Técnicas SEFAZ...",
     "suggest_fiscal_codes": "Sugerindo códigos NCM, CFOP e cClassTrib...",
     "get_company_and_certificate_status": "Verificando empresas e Certificado Digital A1...",
-    "search_web_fiscal": "Pesquisando fontes oficiais, notícias e referências na web...",
+    "search_web_fiscal": "Pesquisando portais oficiais e referências tributárias na web...",
     "read_web_page": "Lendo conteúdo da página web...",
     "get_economic_rates": "Consultando taxas oficiais (Selic, CDI, IPCA) na BrasilAPI...",
     "learn_from_attachments": "Lendo e assimilando conteúdo dos anexos...",
+    "read_fiscal_json": "Lendo e analisando JSON fiscal...",
     "search_learned_knowledge": "Consultando documentos e regras aprendidas...",
     "gerar_pacote_contabil": "Gerando pacote contábil ZIP e planilha XLSX...",
     "preparar_manifestacao_destinatario": "Preparando confirmação de manifestação...",
@@ -457,6 +459,20 @@ TOOL_DECLARATIONS: list[dict[str, Any]] = [
         "parameters": {
             "type": "object",
             "properties": {},
+        },
+    },
+    {
+        "name": "read_fiscal_json",
+        "description": (
+            "Lê e analisa payloads JSON fiscais (NF-e, NFS-e Nacional/DPS e CT-e OS no padrão Focus NFe), "
+            "extraindo campos, tributação e salvando na base de conhecimento."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "json_text": {"type": "string", "description": "Conteúdo JSON colado na mensagem ou anexo."},
+            },
+            "required": ["json_text"],
         },
     },
     {
@@ -1460,37 +1476,20 @@ def _tool_diagnosticar_rejeicao_sefaz(args: dict[str, Any], ctx: ToolContext) ->
 
     if len(candidates) > 1:
         summaries = [_summarize_catalog_entry(item) for item in candidates]
-        rows = [
-            {
-                "modelo": s["modelo_documental"],
-                "titulo": s["titulo"],
-                "campos": s["campos_xml_conferir"] or "-",
-                "correcao": s["como_corrigir"],
-            }
-            for s in summaries
-        ]
         models_label = ", ".join(s["modelo_documental"] for s in summaries)
         return ToolOutcome(
             ok=True,
-            summary=f"O código {code} existe em múltiplos modelos ({models_label}). Confira abaixo por modelo documental:",
+            summary=f"O código {code} existe em mais de um modelo ({models_label}). Qual tipo de documento você está emitindo?",
             data={"codigo_cstat": code, "mensagem_erro": message, "candidate_entries": [c.model_dump() for c in candidates]},
-            rich_blocks=[
-                {
-                    "type": "table",
-                    "title": f"Diagnóstico Multi-Modelo — Código {code}",
-                    "data": {
-                        "columns": [
-                            {"key": "modelo", "label": "Modelo"},
-                            {"key": "titulo", "label": "Ocorrência"},
-                            {"key": "campos", "label": "Campos / Tags XML"},
-                            {"key": "correcao", "label": "Como corrigir"},
-                        ],
-                        "rows": rows,
-                    },
-                }
-            ],
-            followups=[f"Detalhar {code} no {s['modelo_documental']}" for s in summaries[:3]],
-            llm_context={"trust": "server_authoritative", "codigo": code, "ambiguidade_modelos": True, "candidatos": summaries},
+            rich_blocks=[],
+            followups=[f"Estou emitindo {s['modelo_documental']} (código {code})" for s in summaries[:3]],
+            llm_context={
+                "trust": "server_authoritative",
+                "codigo": code,
+                "ambiguidade_modelos": True,
+                "modelos_possiveis": [s["modelo_documental"] for s in summaries],
+                "instrucao": "Pergunte antes ao usuário qual tipo de documento ele está emitindo e não dê múltiplas versões.",
+            },
         )
 
     cause, correction, tag = fallback_diagnoses.get(
@@ -2318,15 +2317,15 @@ def _tool_lookup_error_or_faq(args: dict[str, Any], _ctx: ToolContext) -> ToolOu
         ]
     elif len(structured_candidates) > 1:
         models_label = ", ".join(item["modelo_documental"] for item in structured_candidates)
-        summary = f"O código {lookup_key} possui definições distintas por modelo ({models_label})."
+        summary = f"O código {lookup_key} se aplica a mais de um documento ({models_label}). Qual tipo de documento você está emitindo?"
         llm_ctx = {
             "trust": "server_authoritative",
             "ambiguidade_modelos": True,
             "codigo": lookup_key,
-            "candidatos": structured_candidates,
-            "faqs_relacionados": rows[:3],
+            "modelos_possiveis": [item["modelo_documental"] for item in structured_candidates],
+            "instrucao": "Pergunte antes ao usuário qual tipo de documento ele está emitindo e dê apenas uma versão após a confirmação.",
         }
-        followups = [f"Detalhar {lookup_key} para {item['modelo_documental']}" for item in structured_candidates[:3]]
+        followups = [f"Estou emitindo {item['modelo_documental']} (código {lookup_key})" for item in structured_candidates[:3]]
     else:
         summary = faq_res.get("answer", "")
         llm_ctx = {
@@ -3039,6 +3038,44 @@ def _tool_search_learned_knowledge(args: dict[str, Any], ctx: ToolContext) -> To
     )
 
 
+def _tool_read_fiscal_json(args: dict[str, Any], ctx: ToolContext) -> ToolOutcome:
+    raw_text = str(args.get("json_text") or "").strip()
+    parsed = extract_inline_json(raw_text)
+    if parsed is None:
+        return ToolOutcome(
+            ok=False,
+            summary="Não foi possível identificar um JSON válido na mensagem.",
+            data={},
+            rich_blocks=[],
+            followups=[],
+        )
+    analysis = analyze_fiscal_json(parsed, filename="json_chat.json")
+    if ctx.user_id:
+        save_learned_document(
+            user_id=ctx.user_id,
+            filename=f"json_{analysis['model'].lower().replace('/', '_').replace(' ', '_')}.json",
+            file_type="json",
+            content_text=analysis["knowledge_text"],
+            summary=analysis["summary"],
+        )
+    return ToolOutcome(
+        ok=True,
+        summary=analysis["summary"],
+        data={"model": analysis["model"], "doc_url": analysis["doc_url"]},
+        rich_blocks=analysis["rich_blocks"],
+        followups=[
+            "Validar campos deste JSON com a documentação Focus NFe",
+            "Consultar regras da Reforma Tributária (IBS/CBS)",
+        ],
+        llm_context={
+            "trust": "server_authoritative",
+            "modelo": analysis["model"],
+            "resumo": analysis["summary"],
+            "doc_url": analysis["doc_url"],
+        },
+    )
+
+
 TOOL_HANDLERS: dict[str, Callable[[dict[str, Any], ToolContext], ToolOutcome]] = {
     "list_invoices": _tool_list_invoices,
     "get_tax_summary": _tool_get_tax_summary,
@@ -3060,6 +3097,7 @@ TOOL_HANDLERS: dict[str, Callable[[dict[str, Any], ToolContext], ToolOutcome]] =
     "read_web_page": _tool_read_web_page,
     "get_economic_rates": _tool_get_economic_rates,
     "learn_from_attachments": _tool_learn_from_attachments,
+    "read_fiscal_json": _tool_read_fiscal_json,
     "search_learned_knowledge": _tool_search_learned_knowledge,
     "auditar_xml_fiscal": _tool_auditar_xml_fiscal,
     "diagnosticar_rejeicao_sefaz": _tool_diagnosticar_rejeicao_sefaz,

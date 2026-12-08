@@ -38,6 +38,8 @@ _OFFICIAL_DOMAINS = (
 )
 
 _TAX_CONSULTATION_DOMAINS = (
+    "campos.focusnfe.com.br",
+    "focusnfe.com.br",
     "cfc.org.br",
     "fenacon.org.br",
     "contabeis.com.br",
@@ -86,6 +88,8 @@ _BLOCKED_DOMAINS = (
 )
 
 _TAX_TAVILY_DOMAINS = [
+    "campos.focusnfe.com.br",
+    "focusnfe.com.br",
     "gov.br",
     "planalto.gov.br",
     "confaz.fazenda.gov.br",
@@ -363,6 +367,50 @@ def _build_tax_query(query: str, *, fiscal_context: bool) -> tuple[str, str]:
     return tax_q, scoped_q
 
 
+_FOCUS_DOCS_INDEX = (
+    {
+        "keywords": ("nfe", "nf-e", "notafiscal", "focus", "xml", "json", "55", "campo", "campos"),
+        "title": "Documentação Focus NFe — Campos e XML da NF-e",
+        "url": "https://campos.focusnfe.com.br/nfe/NotaFiscalXML.html",
+        "snippet": "Referência oficial de campos, grupos XML e validações para emissão de NF-e (modelo 55) na API Focus NFe.",
+    },
+    {
+        "keywords": ("nfse", "nfs-e", "dps", "nacional", "focus", "xml", "json", "iss", "nbs", "ibs", "cbs"),
+        "title": "Documentação Focus NFe — Emissão DPS / NFS-e Nacional",
+        "url": "https://campos.focusnfe.com.br/nfse_nacional/EmissaoDPSXml.html",
+        "snippet": "Referência oficial de campos, DPS, ISS, NBS e IBS/CBS para emissão de NFS-e Nacional na API Focus NFe.",
+    },
+    {
+        "keywords": ("cte", "ct-e", "cteos", "ct-e os", "67", "focus", "xml", "json", "transporte"),
+        "title": "Documentação Focus NFe — Conhecimento de Transporte (CT-e / CT-e OS)",
+        "url": "https://campos.focusnfe.com.br/cte_cteos/ConhecimentoTransporteXML.html",
+        "snippet": "Referência oficial de campos, grupos XML e validações para CT-e e CT-e OS (modelo 67) na API Focus NFe.",
+    },
+)
+
+
+def _match_focus_docs(clean_q: str) -> list[dict[str, Any]]:
+    lower = clean_q.lower()
+    if not any(k in lower for k in ("focus", "dps", "nfse", "nfs-e", "nfe", "nf-e", "cte", "ct-e", "xml", "json", "campo")):
+        return []
+    out: list[dict[str, Any]] = []
+    for doc in _FOCUS_DOCS_INDEX:
+        hits = sum(1 for kw in doc["keywords"] if kw in lower)
+        if hits >= 2 or "focus" in lower:
+            out.append(
+                {
+                    "title": doc["title"],
+                    "url": doc["url"],
+                    "domain": "campos.focusnfe.com.br",
+                    "snippet": doc["snippet"],
+                    "official": "Consulta Tributária",
+                    "provider": "Focus NFe Docs",
+                    "_bonus": 3 + hits,
+                }
+            )
+    return out
+
+
 def search_web_sources(
     query: str,
     *,
@@ -378,16 +426,22 @@ def search_web_sources(
     keywords = _extract_keywords(clean_q)
     candidates: list[dict[str, Any]] = []
 
+    candidates.extend(_match_focus_docs(clean_q))
+
     # 1. Provedores via API key restritos a domínios tributários
     candidates.extend(_search_tavily(tavily_q, limit=limit))
     candidates.extend(_search_serper(scoped_q, limit=limit))
 
     # 2. Busca estruturada direcionada apenas a portais oficiais e tributários (sem Wikipédia/notícias)
     candidates.extend(_search_bing_rss(scoped_q, limit=limit))
+    if len(candidates) < 2:
+        candidates.extend(_search_bing_rss(tavily_q, limit=limit))
 
     # 3. Fallback DuckDuckGo HTML com filtro estrito de domínios tributários
     if len(candidates) < 3:
         candidates.extend(_search_ddg_html(scoped_q, limit=limit))
+    if len(candidates) < 2:
+        candidates.extend(_search_ddg_html(tavily_q, limit=limit))
 
     dedup: dict[str, dict[str, Any]] = {}
     for item in candidates:

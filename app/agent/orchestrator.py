@@ -19,6 +19,7 @@ from app.agent.store import (
     create_chat_session,
     get_chat_session,
     load_chat_attachments_full,
+    save_learned_document,
     search_learned_documents,
     update_chat_session_title,
 )
@@ -29,6 +30,7 @@ from app.agent.tools import (
     ToolOutcome,
     execute_tool,
 )
+from app.agent.json_reader import analyze_fiscal_json, extract_inline_json
 from app.agent.sefaz_returns import INVOICE_ROOTS, RETURN_ROOTS, parse_xml_root
 from app.governance import get_access_context
 from app.validators.common import VALID_UFS, digits_only
@@ -56,6 +58,12 @@ Para cada nota fiscal ou rejeição submetida, execute este ciclo autônomo:
 3. VALIDAR NA WEB (SE NECESSÁRIO): Havendo dúvida normativa, código de rejeição ou alerta de regra tributária, realize busca focada em portais oficiais para confirmar a regra vigente.
 4. DIAGNOSTICAR: Consolide todas as inconsistências encontradas, classificando-as por severidade (Bloqueante vs. Alerta Preventivo) e indicando exatamente qual campo precisa de ajuste, com **Passo a passo de correção**.
 </execution_loop>
+
+<response_style>
+- Deixe no texto principal **somente a resposta clara, objetiva e direta para o usuário**, sempre em **apenas uma versão**.
+- Se o código de erro, regra ou dúvida existir em mais de um modelo documental (`NF-e`, `NFC-e`, `CT-e OS`, `NFS-e/DPS`) e o usuário ainda não tiver informado qual está emitindo, **não** liste múltiplas versões: **pergunte antes qual tipo de documento ele está emitindo** e aguarde a resposta.
+- **Não** repita tabelas brutas, listas extensas de tags XML, dumps JSON ou metadados técnicos no texto principal — os detalhes técnicos ficam na caixa "Detalhes técnicos" abaixo da resposta.
+</response_style>
 
 <autonomy_boundaries>
 [NÍVEL 1 - AUTONOMIA TOTAL: Execute livremente sem pedir permissão]
@@ -199,8 +207,20 @@ def _build_user_system_prompt(user_id: int) -> str:
             ).fetchall()
     except Exception:
         rows = []
+    learned_docs = search_learned_documents(user_id, query="", limit=4) if user_id else []
+    learned_block = ""
+    if learned_docs:
+        learned_lines = [
+            f"- {doc.get('filename', 'registro')} ({doc.get('file_type', 'texto')}): {str(doc.get('summary') or '')[:220]}"
+            for doc in learned_docs
+        ]
+        learned_block = (
+            "\n\nBase de conhecimento aprendida do usuário (use e reproduza entre conversas quando relevante):\n"
+            + "\n".join(learned_lines)
+        )
+
     if not rows:
-        return SYSTEM_PROMPT
+        return SYSTEM_PROMPT + learned_block
     profiles = []
     for row in rows:
         item = dict(row)
@@ -318,6 +338,10 @@ def _plan_deterministic_tools(
                 "tipo": tipo,
             }))
             return planned, None
+
+    if extract_inline_json(text) is not None:
+        planned.append(("read_fiscal_json", {"json_text": text}))
+        return planned, None
 
     rejection_code = re.search(r"\b(539|225|656|302)\b", text)
     cstat_code = re.search(r"\b(E\d{4}|\d{3,4})\b", text, re.IGNORECASE)
@@ -747,10 +771,13 @@ def _build_deterministic_reply(
                     entry = outcome.data["catalog_entry"]
                     lines.append(f"\n**Causa:** {entry['description']}\n\n**Como corrigir:** {entry['how_to_fix']}")
                 elif outcome.data.get("candidate_entries"):
-                    for candidate in outcome.data["candidate_entries"]:
-                        model = candidate.get("document_model") or "Modelo não especificado"
-                        lines.append(f"\n**{model} — {candidate.get('title', '')}**")
-                        lines.append(f"- **Como corrigir:** {candidate.get('how_to_fix', '-')}")
+                    models = [
+                        c.get("document_model")
+                        for c in outcome.data["candidate_entries"]
+                        if c.get("document_model")
+                    ]
+                    models_text = ", ".join(dict.fromkeys(models)) or "NF-e, NFC-e, CT-e OS ou NFS-e/DPS"
+                    lines[-1] = f"Para te passar a orientação exata, qual tipo de documento você está emitindo ({models_text})?"
             elif tool_name == "diagnosticar_rejeicao_sefaz" and outcome.data.get("como_corrigir"):
                 lines.extend(_format_error_markdown_details(outcome.data))
             elif tool_name == "get_legislation_and_technical_notes" and outcome.data.get("uf_rule"):
@@ -945,6 +972,34 @@ def _run_gemini_loop(
     return None
 
 
+def _auto_populate_knowledge(user_id: int, user_text: str) -> None:
+    """Autopopula a base de conhecimento persistente com JSONs ou instruções fiscais enviadas no chat."""
+    if not user_id or not user_text:
+        return
+    inline_json = extract_inline_json(user_text)
+    if inline_json is not None:
+        analysis = analyze_fiscal_json(inline_json, filename="json_chat.json")
+        save_learned_document(
+            user_id=user_id,
+            filename=f"json_{analysis['model'].lower().replace('/', '_').replace(' ', '_')}.json",
+            file_type="json",
+            content_text=analysis["knowledge_text"],
+            summary=analysis["summary"],
+        )
+        return
+    if len(user_text) >= 140 and any(
+        k in user_text.lower()
+        for k in ("regra", "sempre", "lembre", "guarde", "observa", "focus", "json", "nf-e", "nfs-e", "ct-e", "icms", "ibs", "cbs")
+    ):
+        save_learned_document(
+            user_id=user_id,
+            filename="nota_conversa_chat.txt",
+            file_type="txt",
+            content_text=user_text,
+            summary=user_text[:220],
+        )
+
+
 def run_chat_turn(
     *,
     user_id: int,
@@ -982,6 +1037,7 @@ def run_chat_turn(
         for a in loaded_att_meta
     ] or [{"id": aid} for aid in att_ids]
     user_text = message.strip() or ("Analisar anexo(s) enviado(s)." if att_ids else "")
+    _auto_populate_knowledge(user_id, user_text)
     append_chat_message(
         user_id,
         session_id,
