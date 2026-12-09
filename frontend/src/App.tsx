@@ -347,6 +347,7 @@ export function App() {
             />
           ) : messages.length === 0 && !streaming ? (
             <EmptyState
+              onSelectPrompt={(prompt) => setInputValue(prompt)}
               chatInputSlot={
                 <ChatInput
                   value={inputValue}

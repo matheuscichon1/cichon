@@ -197,7 +197,7 @@ def _build_diagnosis(
             "data": {
                 "columns": [
                     {"key": "chave_acesso", "label": "Chave de acesso", "format": "monospace"},
-                    {"key": "cstat", "label": "cStat", "format": "badge"},
+                    {"key": "cstat", "label": "Código de Status", "format": "badge"},
                     {"key": "mensagem_sefaz", "label": "Mensagem SEFAZ", "format": "text"},
                     {"key": "tags_xml", "label": "Tags XML", "format": "monospace"},
                     {"key": "como_corrigir", "label": "Como corrigir", "format": "text"},
