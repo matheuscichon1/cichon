@@ -176,6 +176,23 @@ def _classify_domain(url: str) -> tuple[str, int] | None:
     return "Consulta Tributária", 2
 
 
+def _classify_domain_broad(url: str) -> tuple[str, int] | None:
+    """Classifica qualquer URL http(s) válida não bloqueada, priorizando fontes oficiais e tributárias."""
+    parsed = urllib.parse.urlparse((url or "").strip())
+    if parsed.scheme not in {"http", "https"}:
+        return None
+    host = (parsed.hostname or "").lower()
+    if not host:
+        return None
+    if any(_host_matches_suffix(host, blocked) for blocked in _BLOCKED_DOMAINS):
+        return None
+    if any(_host_matches_official_token(host, tag) for tag in _OFFICIAL_DOMAINS):
+        return "Oficial", 4
+    if any(_host_matches_suffix(host, dom) for dom in _TAX_CONSULTATION_DOMAINS):
+        return "Consulta Tributária", 2
+    return "Web", 1
+
+
 def _relevance_score(query_tokens: list[str], title: str, snippet: str, domain_bonus: int) -> int:
     hay = f"{title} {snippet}".lower()
     if not query_tokens:
@@ -186,29 +203,32 @@ def _relevance_score(query_tokens: list[str], title: str, snippet: str, domain_b
     return hits * 3 + domain_bonus
 
 
-def _search_tavily(query: str, limit: int = 5) -> list[dict[str, Any]]:
+def _search_tavily(query: str, limit: int = 5, *, broad: bool = True) -> list[dict[str, Any]]:
     api_key = os.getenv("TAVILY_API_KEY", "").strip()
     if not api_key:
         return []
     try:
+        payload: dict[str, Any] = {
+            "api_key": api_key,
+            "query": query,
+            "search_depth": "basic",
+            "max_results": limit * 2,
+            "exclude_domains": list(_BLOCKED_DOMAINS),
+        }
+        if not broad:
+            payload["include_domains"] = _TAX_TAVILY_DOMAINS
         with httpx.Client(timeout=8.0) as client:
             resp = client.post(
                 "https://api.tavily.com/search",
-                json={
-                    "api_key": api_key,
-                    "query": query,
-                    "search_depth": "basic",
-                    "max_results": limit * 2,
-                    "include_domains": _TAX_TAVILY_DOMAINS,
-                    "exclude_domains": list(_BLOCKED_DOMAINS),
-                },
+                json=payload,
             )
             resp.raise_for_status()
             data = resp.json()
         out: list[dict[str, Any]] = []
+        classifier = _classify_domain_broad if broad else _classify_domain
         for item in data.get("results") or []:
             href = str(item.get("url") or "")
-            classified = _classify_domain(href)
+            classified = classifier(href)
             if classified is None:
                 continue
             origin, bonus = classified
@@ -386,25 +406,33 @@ _FOCUS_DOCS_INDEX = (
         "url": "https://campos.focusnfe.com.br/cte_cteos/ConhecimentoTransporteXML.html",
         "snippet": "Referência oficial de campos, grupos XML e validações para CT-e e CT-e OS (modelo 67) na API Focus NFe.",
     },
+    {
+        "keywords": ("reforma", "tributária", "tributaria", "cff", "ibs", "cbs", "cclasstrib", "svrs", "dfe"),
+        "title": "Portal DFe SVRS — CFF (Reforma Tributária / IBS e CBS)",
+        "url": "https://dfe-portal.svrs.rs.gov.br/CFF",
+        "snippet": "Portal oficial da SVRS com documentos, tabelas, notas técnicas e orientações sobre a Reforma Tributária (CFF, IBS, CBS, cClassTrib).",
+    },
 )
 
 
 def _match_focus_docs(clean_q: str) -> list[dict[str, Any]]:
     lower = clean_q.lower()
-    if not any(k in lower for k in ("focus", "dps", "nfse", "nfs-e", "nfe", "nf-e", "cte", "ct-e", "xml", "json", "campo")):
+    if not any(k in lower for k in ("focus", "dps", "nfse", "nfs-e", "nfe", "nf-e", "cte", "ct-e", "xml", "json", "campo", "reforma", "cff", "ibs", "cbs", "cclasstrib", "svrs")):
         return []
     out: list[dict[str, Any]] = []
     for doc in _FOCUS_DOCS_INDEX:
         hits = sum(1 for kw in doc["keywords"] if kw in lower)
         if hits >= 2 or "focus" in lower:
+            classified = _classify_domain_broad(doc["url"])
+            origin = classified[0] if classified else "Consulta Tributária"
             out.append(
                 {
                     "title": doc["title"],
                     "url": doc["url"],
-                    "domain": "campos.focusnfe.com.br",
+                    "domain": urllib.parse.urlparse(doc["url"]).netloc.lower(),
                     "snippet": doc["snippet"],
-                    "official": "Consulta Tributária",
-                    "provider": "Focus NFe Docs",
+                    "official": origin,
+                    "provider": "Portal DFe SVRS" if origin == "Oficial" else "Focus NFe Docs",
                     "_bonus": 3 + hits,
                 }
             )
@@ -416,39 +444,46 @@ def search_web_sources(
     *,
     fiscal_context: bool = True,
     limit: int = 6,
+    broad: bool = True,
+    enrich_content: bool = True,
 ) -> list[dict[str, str]]:
-    """Pesquisa online restrita a portais oficiais e sites voltados à consulta tributária."""
+    """Pesquisa online ampla (ou restrita se broad=False), priorizando fontes oficiais e tributárias."""
     clean_q = " ".join((query or "").split()).strip()
     if not clean_q:
         return []
 
     tavily_q, scoped_q = _build_tax_query(clean_q, fiscal_context=fiscal_context)
+    primary_q = tavily_q if broad else scoped_q
     keywords = _extract_keywords(clean_q)
     candidates: list[dict[str, Any]] = []
 
     candidates.extend(_match_focus_docs(clean_q))
 
-    # 1. Provedores via API key restritos a domínios tributários
-    candidates.extend(_search_tavily(tavily_q, limit=limit))
-    candidates.extend(_search_serper(scoped_q, limit=limit))
+    # 1. Provedores via API key
+    candidates.extend(_search_tavily(tavily_q, limit=limit, broad=broad))
+    candidates.extend(_search_serper(primary_q, limit=limit))
 
-    # 2. Busca estruturada direcionada apenas a portais oficiais e tributários (sem Wikipédia/notícias)
-    candidates.extend(_search_bing_rss(scoped_q, limit=limit))
-    if len(candidates) < 2:
+    # 2. Busca estruturada Bing RSS
+    candidates.extend(_search_bing_rss(primary_q, limit=limit))
+    if not broad and len(candidates) < 2:
         candidates.extend(_search_bing_rss(tavily_q, limit=limit))
 
-    # 3. Fallback DuckDuckGo HTML com filtro estrito de domínios tributários
+    # 3. Fallback DuckDuckGo HTML
     if len(candidates) < 3:
-        candidates.extend(_search_ddg_html(scoped_q, limit=limit))
-    if len(candidates) < 2:
+        candidates.extend(_search_ddg_html(primary_q, limit=limit))
+    if not broad and len(candidates) < 2:
         candidates.extend(_search_ddg_html(tavily_q, limit=limit))
 
     dedup: dict[str, dict[str, Any]] = {}
+    classifier = _classify_domain_broad if broad else _classify_domain
     for item in candidates:
         url = item["url"]
-        if not is_tax_consultation_url(url):
+        classified = classifier(url)
+        if classified is None:
             continue
-        rel = _relevance_score(keywords, item["title"], item["snippet"], int(item.get("_bonus", 1)))
+        origin, domain_bonus = classified
+        item.setdefault("official", origin)
+        rel = _relevance_score(keywords, item["title"], item["snippet"], max(int(item.get("_bonus", 1)), domain_bonus))
         if rel <= 0:
             continue
         item["_score"] = rel
@@ -457,10 +492,15 @@ def search_web_sources(
 
     ranked = sorted(dedup.values(), key=lambda r: r["_score"], reverse=True)
     cleaned: list[dict[str, str]] = []
-    for item in ranked[: max(1, min(limit, 8))]:
+    for idx, item in enumerate(ranked[: max(1, min(limit, 8))]):
         item.pop("_score", None)
         item.pop("_bonus", None)
-        cleaned.append({k: str(v) for k, v in item.items()})
+        entry = {k: str(v) for k, v in item.items()}
+        if enrich_content and idx < 3:
+            page = fetch_web_page_summary(entry["url"], max_chars=900)
+            if page and page.get("summary"):
+                entry["content"] = page["summary"]
+        cleaned.append(entry)
     return cleaned
 
 

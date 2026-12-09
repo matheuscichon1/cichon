@@ -19,6 +19,7 @@ import zipfile
 
 from app.accounting import generate_accounting_package
 from app.agent.attachments import extract_attachment_info
+from app.agent.crossref_matrix import build_crossref_matrix
 from app.agent.fiscal_audit import audit_invoice_xml, build_audit_response
 from app.legal_knowledge import consultar_legislacao_ativa
 from app.legislative_impacts import get_legislative_impacts, mark_legislative_impact_read
@@ -139,6 +140,7 @@ TOOL_STATUS_LABELS: dict[str, str] = {
     "suggest_fiscal_codes": "Sugerindo códigos NCM, CFOP e cClassTrib...",
     "get_company_and_certificate_status": "Verificando empresas e Certificado Digital A1...",
     "search_web_fiscal": "Pesquisando portais oficiais e referências tributárias na web...",
+    "crossref_fiscal_matrix": "Cruzando Dicionário de Dados, Regras de Negócio, SEFAZ e MOC...",
     "read_web_page": "Lendo conteúdo da página web...",
     "get_economic_rates": "Consultando taxas oficiais (Selic, CDI, IPCA) na BrasilAPI...",
     "learn_from_attachments": "Lendo e assimilando conteúdo dos anexos...",
@@ -418,6 +420,23 @@ TOOL_DECLARATIONS: list[dict[str, Any]] = [
         "parameters": {
             "type": "object",
             "properties": {},
+        },
+    },
+    {
+        "name": "crossref_fiscal_matrix",
+        "description": (
+            "Cruza automaticamente 4 eixos para um tema, tag XML, campo ERP ou código cStat: "
+            "1) Dicionário de Dados do ERP, 2) Regras de Negócio e Legislação Ativa, "
+            "3) Regras da SEFAZ (catálogo de erros/rejeições) e 4) MOC / Busca Web Ampla."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Tema fiscal, tag XML, campo do ERP ou código cStat."},
+                "include_web": {"type": "boolean", "description": "Se true (padrão), inclui busca web ampla e MOC."},
+                "limit": {"type": "integer", "description": "Máximo de itens por eixo (padrão 5)."},
+            },
+            "required": ["query"],
         },
     },
     {
@@ -2730,6 +2749,26 @@ def _tool_get_company_and_certificate_status(_args: dict[str, Any], ctx: ToolCon
     )
 
 
+def _tool_crossref_fiscal_matrix(args: dict[str, Any], ctx: ToolContext) -> ToolOutcome:
+    query = str(args.get("query") or "").strip()
+    include_web = bool(args.get("include_web", True))
+    limit = int(args.get("limit") or 5)
+    matrix = build_crossref_matrix(query, include_web=include_web, limit=max(1, min(limit, 8)))
+    return ToolOutcome(
+        ok=True,
+        summary=(
+            f"Cruzamento 4D para '{matrix['query']}': "
+            f"{matrix['totais']['dicionario_dados']} campos ERP, "
+            f"{matrix['totais']['regras_negocio']} regras de negócio, "
+            f"{matrix['totais']['regras_sefaz']} regras SEFAZ, "
+            f"{matrix['totais']['moc_e_web']} fontes MOC/Web."
+        ),
+        data=matrix,
+        rich_blocks=[],
+        followups=[],
+    )
+
+
 def _tool_search_web_fiscal(args: dict[str, Any], ctx: ToolContext) -> ToolOutcome:
     query = str(args.get("query") or "").strip()
     fiscal_context = bool(args.get("fiscal_context", True))
@@ -3093,6 +3132,7 @@ TOOL_HANDLERS: dict[str, Callable[[dict[str, Any], ToolContext], ToolOutcome]] =
     "consultar_impactos_legislativos": _tool_consultar_impactos_legislativos,
     "suggest_fiscal_codes": _tool_suggest_fiscal_codes,
     "get_company_and_certificate_status": _tool_get_company_and_certificate_status,
+    "crossref_fiscal_matrix": _tool_crossref_fiscal_matrix,
     "search_web_fiscal": _tool_search_web_fiscal,
     "read_web_page": _tool_read_web_page,
     "get_economic_rates": _tool_get_economic_rates,

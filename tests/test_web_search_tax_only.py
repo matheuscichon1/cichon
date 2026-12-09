@@ -61,10 +61,16 @@ def test_search_web_sources_only_returns_tax_domains(monkeypatch) -> None:
 
     results = search_web_sources("IBS CBS LC 214", limit=5)
 
-    assert len(results) == 1
-    assert results[0]["domain"] == "www.planalto.gov.br"
-    assert results[0]["official"] == "Oficial"
-    assert captured_queries and "site:gov.br" in captured_queries[0]
+    domains = [r["domain"] for r in results]
+    assert "www.planalto.gov.br" in domains
+    assert "dfe-portal.svrs.rs.gov.br" in domains
+    assert "pt.wikipedia.org" not in domains
+    assert "valor.globo.com" not in domains
+    assert captured_queries and "site:gov.br" not in captured_queries[0]
+
+    restricted_results = search_web_sources("IBS CBS LC 214", limit=5, broad=False)
+    assert any(r["domain"] == "www.planalto.gov.br" for r in restricted_results)
+    assert "site:gov.br" in captured_queries[-1]
 
 
 def test_prompts_and_tools_exclude_wikipedia_and_news() -> None:
