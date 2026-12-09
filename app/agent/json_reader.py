@@ -275,8 +275,12 @@ def analyze_fiscal_json(
 
     if alerts:
         alert_text = "; ".join(f"**{a['campo']}** ({a['detalhe']})" for a in alerts[:3])
+        identification = (
+            (f" para **{tomador}** (`{tomador_doc}`)" if tomador != "-" else "")
+            + (f" no valor de **R$ {valor}**" if valor != "-" else "")
+        )
         summary = (
-            f"Analisei o JSON de **{model}** com as regras aplicáveis e encontrei "
+            f"Analisei o JSON de **{model}**{identification} com as regras aplicáveis e encontrei "
             f"**{len(alerts)} ponto(s) de atenção**: {alert_text}."
         )
     else:
